@@ -1,0 +1,3475 @@
+--!optimize 2
+--!native
+--[==[
+	Extremely "optimized" module V3
+]==]
+
+local Settings={
+	Folder=nil,
+	Active=true,
+	Limit=500,
+	PoolLimit=400
+}
+
+local cloneref=cloneref or function(...) return ... end
+
+local game=game
+local next=next
+local rawget=rawget
+local rawset=rawset
+local assert=assert
+local tostring=tostring
+local tonumber=tonumber
+local enum=Enum
+local type=type
+local typeof=typeof
+local pcall=pcall
+local setmetatable=setmetatable
+local osclock=os.clock
+local new=Instance.new
+local tinsert=table.insert
+local tremove=table.remove
+local tclear=table.clear
+local tsort=table.sort
+local tclone=table.clone
+local spawn=task.spawn
+local tcancel=task.cancel
+local crunning=coroutine.running
+local cyield=coroutine.yield
+
+local IsA=game.IsA
+local FindFirstChild=game.FindFirstChild
+local FindFirstChildOfClass=game.FindFirstChildOfClass
+local Destroy=game.Destroy
+local Clone=game.Clone
+local GetChildren=game.GetChildren
+local GetDescendants=game.GetDescendants
+
+local Workspace=cloneref(FindFirstChildOfClass(game,"Workspace"))
+local RunService=cloneref(FindFirstChildOfClass(game,"RunService"))
+local AssetService=cloneref(FindFirstChildOfClass(game,"AssetService"))
+local Terrain=cloneref(FindFirstChildOfClass(Workspace,"Terrain"))
+
+local Raycast=Workspace.Raycast
+local Heartbeat=RunService.Heartbeat
+local PreSimulation=RunService.PreSimulation
+local Connect=Heartbeat.Connect
+local Disconnect do
+	local Connection=Connect(Heartbeat,function() end)
+	Disconnect=Connection.Disconnect
+	Disconnect(Connection)
+end
+
+local sformat=string.format
+local ssub=string.sub
+local slower=string.lower
+local sfind=string.find
+local smatch=string.match
+local rn=Random.new
+local bc=BrickColor.new
+local v3=vector.create
+local vmagnitude=vector.magnitude
+local vnormalize=vector.normalize
+local vcross=vector.cross
+local vlerp=vector.lerp
+local cf=CFrame.new
+local angles=CFrame.fromEulerAnglesXYZ
+local cfl=CFrame.lookAt
+local mlerp=math.lerp
+local mrandom=math.random
+local floor=math.floor
+local sin=math.sin
+local cos=math.cos
+local acos=math.acos
+local exp=math.exp
+local sqrt=math.sqrt
+local abs=math.abs
+local max=math.max
+local clamp=math.clamp
+local noise=math.noise
+local huge=math.huge
+local c3=Color3.new
+local fromHex=Color3.fromHex
+local nr=NumberRange.new
+local ns=NumberSequence.new
+local nsk=NumberSequenceKeypoint.new
+local cs=ColorSequence.new
+local csk=ColorSequenceKeypoint.new
+
+local rng=rn()
+local NextNumber=rng.NextNumber
+
+local v3_0=v3(0,0,0)
+local v3_010=v3(0,1,0)
+local v3_001=v3(0,0,1)
+local v3_1=v3(1,1,1)
+local cf_0=cf()
+local BLACK_COLOR3=c3()
+local WHITE_COLOR3=c3(1,1,1)
+
+--[==[
+	Maid
+]==]
+local Maid={}
+Maid.__index=Maid
+Maid.new=function(self)
+	return setmetatable({_Tasks={}},Maid)
+end
+Maid.GiveTask=function(self,Task)
+	tinsert(self._Tasks,Task)
+end
+Maid.DoCleaning=function(self)
+	local Tasks=self._Tasks
+	self._Tasks={}
+	for _,Task in next,Tasks do
+		local TaskType=typeof(Task)
+		if TaskType=="RBXScriptConnection" then
+			Disconnect(Task)
+		elseif TaskType=="thread" then
+			pcall(tcancel,Task)
+		elseif TaskType=="Instance" then
+			Destroy(Task)
+		elseif TaskType=="table" then
+			if Task.Disconnect then
+				Task:Disconnect()
+			elseif Task.Destroy then
+				Task:Destroy()
+			end
+		else
+			Task()
+		end
+	end
+	tclear(Tasks)
+	setmetatable(self,nil)
+end
+Maid.Disconnect=Maid.DoCleaning
+Maid.Destroy=Maid.DoCleaning
+
+--[==[
+	SignalPlus v3.7.1
+]==]
+local NewSignal do
+	local ccreate,cstatus,cresume=coroutine.create,coroutine.status,coroutine.resume
+	local threads={}
+	local Signal={}
+	Signal.__index=Signal
+	
+	local reusableThreadCall=function(callback,thread,...)
+		callback(...)
+		tinsert(threads,thread)
+	end
+	local reusableThread=function()
+		while true do
+			reusableThreadCall(cyield())
+		end
+	end
+	local disconnect=function(connection)
+		if not connection.Connected then return end
+		connection.Connected=nil
+		local signal=connection.Signal
+		local previous=connection.Previous
+		local next=connection.Next
+		if previous then
+			previous.Next=next
+		else
+			signal.Tail=next
+		end
+		if next then
+			next.Previous=previous
+		else
+			signal.Head=previous
+		end
+	end
+	Signal.Connect=function(signal,callback)
+		local head=signal.Head
+		local connection={
+			Signal=signal,
+			Previous=head,
+			Callback=callback,
+			Connected=true,
+			Disconnect=disconnect
+		}
+		if head then
+			head.Next=connection
+		else
+			signal.Tail=connection
+		end
+		signal.Head=connection
+		return connection
+	end
+	Signal.Once=function(signal,callback)
+		local head=signal.Head
+		local connection
+		connection={
+			Signal=signal,
+			Previous=head,
+			Callback=function(...)
+				if not connection.Connected then return end
+				connection.Connected=false
+				local previous=connection.Previous
+				local next=connection.Next
+				if previous then
+					previous.Next=next
+				else
+					signal.Tail=next
+				end
+				if next then
+					next.Previous=previous
+				else
+					signal.Head=previous
+				end
+				callback(...)
+			end,
+			Connected=true,
+			Disconnect=disconnect
+		}
+		if head then
+			head.Next=connection
+		else
+			signal.Tail=connection
+		end
+		signal.Head=connection
+		return connection
+	end
+	Signal.Wait=function(signal)
+		local thread=crunning()
+		local head=signal.Head
+		local connection
+		connection={
+			Signal=signal,
+			Previous=head,
+			Connected=true,
+			Disconnect=disconnect,
+			Callback=function(...)
+				if not connection.Connected then return end
+				connection.Connected=false
+				local previous=connection.Previous
+				local next=connection.Next
+				if previous then
+					previous.Next=next
+				else
+					signal.Tail=next
+				end
+				if next then
+					next.Previous=previous
+				else
+					signal.Head=previous
+				end
+				if cstatus(thread)=="suspended" then
+					spawn(thread,...)
+				end
+			end
+		}
+		if head then
+			head.Next=connection
+		else
+			signal.Tail=connection
+		end
+		signal.Head=connection
+		return cyield()
+	end
+	Signal.Fire=function(signal,...)
+		local connection=signal.Tail
+		while connection do
+			local length=#threads
+			if length==0 then
+				local thread=ccreate(reusableThread)
+				cresume(thread)
+				spawn(thread,connection.Callback,thread,...)
+			else
+				local thread=threads[length]
+				threads[length]=nil
+				spawn(thread,connection.Callback,thread,...)
+			end
+			connection=connection.Next
+		end
+	end
+	Signal.DisconnectAll=function(signal)
+		local connection=signal.Tail
+		while connection do
+			local nextConnection=connection.Next
+			connection.Connected=nil
+			connection.Next=nil
+			connection.Previous=nil
+			connection=nextConnection
+		end
+		signal.Tail=nil
+		signal.Head=nil
+	end
+	Signal.Destroy=function(signal)
+		local connection=signal.Tail
+		while connection do
+			local nextConnection=connection.Next
+			connection.Connected=nil
+			connection.Next=nil
+			connection.Previous=nil
+			connection=nextConnection
+		end
+		signal.Tail=nil
+		signal.Head=nil
+		setmetatable(signal,nil)
+	end
+	NewSignal=function()
+		return setmetatable({},Signal)
+	end
+end
+
+--[==[
+	BetterValue (I wrote ts)
+]==]
+local CreateValue do
+	local Methods={}
+	local ValueInstance={}
+	local DefaultValues={StringValue="",BoolValue=false,BrickColorValue=bc("Medium stone grey"),CFrameValue=cf_0,Color3Value=c3(),IntValue=0,NumberValue=0,ObjectValue=nil,Vector3Value=v3_0,FontValue=Font.new("rbxasset://fonts/families/Legacy.json")}
+	local ValidClasses={StringValue=true,BoolValue=true,BrickColorValue=true,CFrameValue=true,Color3Value=true,IntValue=true,NumberValue=true,ObjectValue=true,Vector3Value=true,FontValue=true}
+	ValueInstance.__index=function(self,Key)
+		local Method=Methods[Key]
+		if Method then return Method end
+		local Data=rawget(self,"_data")
+		return Data and Data[Key]
+	end
+	ValueInstance.__newindex=function(self,Key,New)
+		local Data=rawget(self,"_data")
+		if not Data then return end
+		if Key=="Value" then
+			local Type=typeof(New)
+			if Type~=self._type and not (New==nil and self._type=="Instance") then return end
+			if self._int then New=floor(New+0.5) end
+		end
+		if Data[Key]~=New then
+			Data[Key]=New
+			self.Changed:Fire(Key,New)
+		end
+	end
+	Methods.GetPropertyChangedSignal=function(self,property)
+		if property=="Value" and not self._destroyed then
+			return self.Changed
+		end
+	end
+	Methods.Destroy=function(self)
+		if not self._destroyed then
+			rawset(self,"_destroyed",true)
+			rawset(self,"_data",nil)
+			self.Changed:DisconnectAll()
+		end
+	end
+	CreateValue=function(Class)
+		if ValidClasses[Class] then
+			local Value=DefaultValues[Class]
+			return setmetatable({_data={Value=Value},Changed=NewSignal(),_type=Value==nil and "Instance" or typeof(Value),_int=Class=="IntValue",_destroyed=false},ValueInstance)
+		end
+		return error("nah")
+	end
+end
+
+--[==[
+	Easings
+]==]
+local TweenFunctions do
+	local PI=3.141592653589793
+	local HALF_PI=1.5707963267948966
+	
+	local Linear=function(T)
+		return T
+	end
+	local Bezier=function(X1,Y1,X2,Y2)
+		if not (X1 and Y1 and X2 and Y2) then
+			error("Need 4 numbers to construct a Bezier curve",0)
+		end
+		if not (0<=X1 and X1<=1 and 0<=X2 and X2<=1) then
+			error("The x values must be within range [0,1]",0)
+		end
+		if X1==Y1 and X2==Y2 then
+			return Linear
+		end
+		local AX,BX,CX=1-3*X2+3*X1,3*X2-6*X1,3*X1
+		local AY,BY,CY=1-3*Y2+3*Y1,3*Y2-6*Y1,3*Y1
+		return function(T)
+			if T<=0 then
+				return 0
+			elseif T>=1 then
+				return 1
+			end
+			local Low,High,Guess=0,1,T
+			for _=1,12 do
+				local Off=((AX*Guess+BX)*Guess+CX)*Guess-T
+				if abs(Off)<1e-7 then break end
+				if Off>0 then High=Guess else Low=Guess end
+				local Slope=(3*AX*Guess+2*BX)*Guess+CX
+				local Next=Slope>1e-6 and Guess-Off/Slope or -1
+				Guess=(Next>Low and Next<High) and Next or (Low+High)/2
+			end
+			return ((AY*Guess+BY)*Guess+CY)*Guess
+		end
+	end
+	local Same=function(Function)
+		return {In=Function,Out=Function,InOut=Function,OutIn=Function}
+	end
+	local FromIn=function(In)
+		local Out=function(T)
+			return 1-In(1-T)
+		end
+		return {
+			In=In,
+			Out=Out,
+			InOut=function(T)
+				if T<0.5 then
+					return In(2*T)/2
+				else
+					return Out(2*T-1)/2+0.5
+				end
+			end,
+			OutIn=function(T)
+				if T<0.5 then
+					return Out(2*T)/2
+				else
+					return In(2*T-1)/2+0.5
+				end
+			end
+		}
+	end
+	local BounceOut=function(T)
+		if T<0.36363636363636 then
+			return 7.5625*T*T
+		elseif T<0.72727272727273 then
+			return 3+T*(11*T-12)*0.6875
+		elseif T<0.90909090909091 then
+			return 6+T*(11*T-18)*0.6875
+		else
+			return 7.875+T*(11*T-21)*0.6875
+		end
+	end
+	
+	TweenFunctions={
+		Linear=Same(Linear);
+		Smooth=Same(function(T)
+			return T*T*(3-2*T)
+		end);
+		Smoother=Same(function(T)
+			return T*T*T*(T*(6*T-15)+10)
+		end);
+		RidiculousWiggle=Same(function(T)
+			return sin(sin(T*PI)*HALF_PI)
+		end);
+		RevBack=Same(function(T)
+			T=1-T
+			return 1-(sin(T*HALF_PI)+(sin(T*PI)*(cos(T*PI)+1)/2))
+		end);
+		Spring=Same(function(T)
+			return 1-exp(-6.9*T)*cos(-20.106192982975*T)
+		end);
+		SoftSpring=Same(function(T)
+			return 1-exp(-7.5*T)*cos(-10.053096491487*T)
+		end);
+		Sharp=Same(Bezier(0.4,0,0.6,1));
+		Standard=Same(Bezier(0.4,0,0.2,1));
+		Acceleration=Same(Bezier(0.4,0,1,1));
+		Deceleration=Same(Bezier(0,0,0.2,1));
+		FabricStandard=Same(Bezier(0.8,0,0.2,1));
+		FabricAccelerate=Same(Bezier(0.9,0.1,1,0.2));
+		FabricDecelerate=Same(Bezier(0.1,0.9,0.2,1));
+		UWPAccelerate=Same(Bezier(0.7,0,1,0.5));
+		StandardProductive=Same(Bezier(0.2,0,0.38,0.9));
+		StandardExpressive=Same(Bezier(0.4,0.14,0.3,1));
+		EntranceProductive=Same(Bezier(0,0,0.38,0.9));
+		EntranceExpressive=Same(Bezier(0,0,0.3,1));
+		ExitProductive=Same(Bezier(0.2,0,1,0.9));
+		ExitExpressive=Same(Bezier(0.4,0.14,1,1));
+		MozillaCurve=Same(Bezier(0.07,0.95,0,1));
+		Quad=FromIn(function(T)
+			return T*T
+		end);
+		Cubic=FromIn(function(T)
+			return T*T*T
+		end);
+		Quart=FromIn(function(T)
+			return T*T*T*T
+		end);
+		Quint=FromIn(function(T)
+			return T*T*T*T*T
+		end);
+		Back=FromIn(function(T)
+			return T*T*(3*T-2)
+		end);
+		Sine=FromIn(function(T)
+			return 1-cos(T*HALF_PI)
+		end);
+		Expo=FromIn(function(T)
+			return T*T*exp(4*(T-1))
+		end);
+		Circ=FromIn(function(T)
+			return 1-sqrt(max(1-T*T,0))
+		end);
+		Bounce=FromIn(function(T)
+			return 1-BounceOut(1-T)
+		end);
+		Elastic=FromIn(function(T)
+			if T<=0 then
+				return 0
+			elseif T>=1 then
+				return 1
+			end
+			return -2^(-10*(1-T))*sin((0.925-T)*PI/0.15)
+		end);
+	}
+	TweenFunctions.Exponential=TweenFunctions.Expo
+	TweenFunctions.Circular=TweenFunctions.Circ
+end
+local Warned={}
+local WarnOnce=function(Text)
+	if not Warned[Text] then
+		Warned[Text]=true
+		warn(Text)
+	end
+end
+local GetEase=function(Style,Direction,DefaultStyle)
+	if type(Style)=="function" then return Style end
+	Style=typeof(Style)=="EnumItem" and Style.Name or Style or DefaultStyle or "Quad"
+	Direction=typeof(Direction)=="EnumItem" and Direction.Name or Direction or "In"
+	local Set=TweenFunctions[Style]
+	if not Set then
+		WarnOnce(`No easing style called "{Style}", using Linear`)
+		Set=TweenFunctions.Linear
+	end
+	return Set[Direction] or Set.In
+end
+local ReadEase do
+	local StyleNames={}
+	for Name in next,TweenFunctions do
+		StyleNames[slower(Name)]=Name
+	end
+	local Cache={}
+	ReadEase=function(Ease)
+		if type(Ease)=="string" then
+			local Found=Cache[Ease]
+			if not Found then
+				local Lower,Style,Way=slower(Ease),nil,"Out"
+				for _,Direction in next,{"InOut","OutIn","In","Out"} do
+					Style=smatch(Lower,"^(%a+)%s*"..slower(Direction).."$")
+					if Style and StyleNames[Style] then
+						Way=Direction
+						break
+					end
+					Style=nil
+				end
+				Found=GetEase(StyleNames[Style or Lower] or Ease,Way)
+				Cache[Ease]=Found
+			end
+			return Found
+		elseif type(Ease)=="table" then
+			return GetEase(Ease[1],Ease[2] or "Out")
+		elseif Ease==nil then
+			return nil
+		end
+		return GetEase(Ease,"Out")
+	end
+end
+
+--[==[
+	Lerps
+]==]
+local ToLuv=function(Color)
+	local R,G,B=Color.R,Color.G,Color.B
+	R=R<0.0404482362771076 and R/12.92 or 0.87941546140213*(R+0.055)^2.4
+	G=G<0.0404482362771076 and G/12.92 or 0.87941546140213*(G+0.055)^2.4
+	B=B<0.0404482362771076 and B/12.92 or 0.87941546140213*(B+0.055)^2.4
+	local Y=0.2125862307855956*R+0.71517030370341085*G+0.0722004986433362*B
+	local Z=3.6590806972265883*R+11.4426895800574232*G+4.1149915024264843*B
+	local L=Y>0.008856451679035631 and 116*Y^(1/3)-16 or 903.296296296296*Y
+	if Z>1E-15 then
+		return L,L*(0.9257063972951867*R-0.8333736323779866*G-0.09209820666085898*B)/Z,L*(9*Y/Z-0.46832)
+	end
+	return L,-0.19783*L,-0.46832*L
+end
+local FromLuv=function(L,U,V)
+	if L<0.0197955 then
+		return BLACK_COLOR3
+	end
+	U=U/L+0.19783
+	V=V/L+0.46832
+	local Y=(L+16)/116
+	Y=Y>0.206896551724137931 and Y*Y*Y or 0.12841854934601665*Y-0.01771290335807126
+	local X=Y*U/V
+	local Z=Y*((3-0.75*U)/V-5)
+	local R=7.2914074*X-1.5372080*Y-0.4986286*Z
+	local G=-2.1800940*X+1.8757561*Y+0.0415175*Z
+	local B=0.1253477*X-0.2040211*Y+1.0569959*Z
+	if R<0 and R<G and R<B then
+		R,G,B=0,G-R,B-R
+	elseif G<0 and G<B then
+		R,G,B=R-G,0,B-G
+	elseif B<0 then
+		R,G,B=R-B,G-B,0
+	end
+	R=R<3.1306684425E-3 and 12.92*R or 1.055*R^(1/2.4)-0.055
+	G=G<3.1306684425E-3 and 12.92*G or 1.055*G^(1/2.4)-0.055
+	B=B<3.1306684425E-3 and 12.92*B or 1.055*B^(1/2.4)-0.055
+	return c3(clamp(R,0,1),clamp(G,0,1),clamp(B,0,1))
+end
+local Color3LerpFunction=function(C0,C1,Alpha)
+	if Alpha<=0 then
+		return C0
+	elseif Alpha>=1 then
+		return C1
+	end
+	local L0,U0,V0=ToLuv(C0)
+	local L1,U1,V1=ToLuv(C1)
+	return FromLuv(mlerp(L0,L1,Alpha),mlerp(U0,U1,Alpha),mlerp(V0,V1,Alpha))
+end
+local Color3Lerp=function(C0,C1)
+	local L0,U0,V0=ToLuv(C0)
+	local L1,U1,V1=ToLuv(C1)
+	return function(Alpha)
+		if Alpha<=0 then
+			return C0
+		elseif Alpha>=1 then
+			return C1
+		end
+		return FromLuv(mlerp(L0,L1,Alpha),mlerp(U0,U1,Alpha),mlerp(V0,V1,Alpha))
+	end
+end
+local RobloxLerp=function(V0,V1)
+	local Lerp=V0.Lerp
+	return function(Alpha)
+		return Lerp(V0,V1,Alpha)
+	end
+end
+local Step=function(V0,V1)
+	return function(Alpha)
+		return Alpha<0.5 and V0 or V1
+	end
+end
+local MergeTimes=function(Keys0,Keys1)
+	local Times,Seen={},{}
+	for _,Keys in next,{Keys0,Keys1} do
+		for _,Key in next,Keys do
+			local Time=Key.Time
+			if not Seen[Time] then
+				Seen[Time]=true
+				Times[#Times+1]=Time
+			end
+		end
+	end
+	tsort(Times)
+	if #Times>20 then
+		tclear(Times)
+		for i=0,19 do Times[i+1]=i/19 end
+	end
+	return Times
+end
+local KeysAround=function(Keys,Time)
+	local Before=Keys[1]
+	for i=1,#Keys do
+		local Key=Keys[i]
+		if Key.Time==Time then
+			return Key,Key,0
+		elseif Key.Time>Time then
+			return Before,Key,(Time-Before.Time)/(Key.Time-Before.Time)
+		end
+		Before=Key
+	end
+	return Before,Before,0
+end
+
+local TypeLerpers={
+	boolean=function(V0,V1)
+		return function(Alpha)
+			if Alpha<0.5 then
+				return V0
+			else
+				return V1
+			end
+		end
+	end;
+	number=function(V0,V1)
+		return function(Alpha)
+			return mlerp(V0,V1,Alpha)
+		end
+	end;
+	string=function(V0,V1)
+		local RegularString=false
+		local N0,D do
+			local Sign0,H0,M0,S0=smatch(V0,"^([+-]?)(%d*):[+-]?(%d*):[+-]?(%d*)$")
+			local Sign1,H1,M1,S1=smatch(V1,"^([+-]?)(%d*):[+-]?(%d*):[+-]?(%d*)$")
+			if Sign0 and Sign1 then
+				N0=3600*(tonumber(H0) or 0)+60*(tonumber(M0) or 0)+(tonumber(S0) or 0)
+				local N1=3600*(tonumber(H1) or 0)+60*(tonumber(M1) or 0)+(tonumber(S1) or 0)
+				if Sign0=="-" then
+					N0=-N0
+				end
+				D=(43200+(Sign1~="-" and N1 or -N1)-N0)%86400-43200
+			else
+				RegularString=true
+			end
+		end
+		if RegularString then
+			local Length=#V1
+			return function(Alpha)
+				return ssub(V1,1,clamp(floor(1+Length*Alpha),0,Length))
+			end
+		else
+			return function(Alpha)
+				local FS=(N0+D*Alpha)%86400
+				local S=abs(FS)
+				return sformat(
+					FS<0 and "-%.2u:%.2u:%.2u" or "%.2u:%.2u:%.2u",
+					(S-S%3600)/3600,
+					(S%3600-S%60)/60,
+					S%60
+				)
+			end
+		end
+	end;
+	CFrame=RobloxLerp;
+	Color3=Color3Lerp;
+	LegacyColor3=RobloxLerp;
+	NumberRange=function(V0,V1)
+		local Min0,Max0=V0.Min,V0.Max
+		local DeltaMin,DeltaMax=V1.Min-Min0,V1.Max-Max0
+		return function(Alpha)
+			local Min=Min0+Alpha*DeltaMin
+			return nr(Min,max(Min,Max0+Alpha*DeltaMax))
+		end
+	end;
+	NumberSequenceKeypoint=function(V0,V1)
+		local T0,Value0,E0=V0.Time,V0.Value,V0.Envelope
+		local DT,DV,DE=V1.Time-T0,V1.Value-Value0,V1.Envelope-E0
+		return function(Alpha)
+			return nsk(T0+Alpha*DT,Value0+Alpha*DV,E0+Alpha*DE)
+		end
+	end;
+	PhysicalProperties=function(V0,V1)
+		local D0,E0,EW0,F0,FW0 =
+			V0.Density,V0.Elasticity,
+			V0.ElasticityWeight,V0.Friction,
+			V0.FrictionWeight
+		local DD,DE,DEW,DF,DFW =
+			V1.Density-D0,V1.Elasticity-E0,
+			V1.ElasticityWeight-EW0,V1.Friction-F0,
+			V1.FrictionWeight-FW0
+		return function(Alpha)
+			return PhysicalProperties.new(
+				D0+Alpha*DD,
+				E0+Alpha*DE,EW0+Alpha*DEW,
+				F0+Alpha*DF,FW0+Alpha*DFW
+			)
+		end
+	end;
+	Ray=function(V0,V1)
+		local O0,D0,O1,D1=V0.Origin,V0.Direction,V1.Origin,V1.Direction
+		local OX0,OY0,OZ0,DX0,DY0,DZ0=O0.X,O0.Y,O0.Z,D0.X,D0.Y,D0.Z
+		local DOX,DOY,DOZ,DDX,DDY,DDZ=O1.X-OX0,O1.Y-OY0,O1.Z-OZ0,D1.X-DX0,D1.Y-DY0,D1.Z-DZ0
+		return function(Alpha)
+			return Ray.new(
+				v3(OX0+Alpha*DOX,OY0+Alpha*DOY,OZ0+Alpha*DOZ),
+				v3(DX0+Alpha*DDX,DY0+Alpha*DDY,DZ0+Alpha*DDZ)
+			)
+		end
+	end;
+	UDim=function(V0,V1)
+		local SC,OF=V0.Scale,V0.Offset
+		local DSC,DOF=V1.Scale-SC,V1.Offset-OF
+		return function(Alpha)
+			return UDim.new(SC+Alpha*DSC,OF+Alpha*DOF)
+		end
+	end;
+	UDim2=RobloxLerp;
+	Vector2=RobloxLerp;
+	Vector3=function(V0,V1)
+		return function(Alpha)
+			return vlerp(V0,V1,Alpha)
+		end
+	end;
+	Rect=function(V0,V1)
+		return function(Alpha)
+			return Rect.new(
+				V0.Min.X+Alpha*(V1.Min.X-V0.Min.X),V0.Min.Y+Alpha*(V1.Min.Y-V0.Min.Y),
+				V0.Max.X+Alpha*(V1.Max.X-V0.Max.X),V0.Max.Y+Alpha*(V1.Max.Y-V0.Max.Y)
+			)
+		end
+	end;
+	Region3=function(V0,V1)
+		local Center0,Size0,Center1,Size1=V0.CFrame.Position,V0.Size,V1.CFrame.Position,V1.Size
+		return function(Alpha)
+			local Center,Half=vlerp(Center0,Center1,Alpha),vlerp(Size0,Size1,Alpha)/2
+			return Region3.new(Center-Half,Center+Half)
+		end
+	end;
+	NumberSequence=function(V0,V1)
+		local Keys0,Keys1=V0.Keypoints,V1.Keypoints
+		local Times=MergeTimes(Keys0,Keys1)
+		local Count=#Times
+		local Values,ValueDeltas,Envelopes,EnvelopeDeltas,Keypoints={},{},{},{},{}
+		for i=1,Count do
+			local A,B,P=KeysAround(Keys0,Times[i])
+			local Value,Envelope=mlerp(A.Value,B.Value,P),mlerp(A.Envelope,B.Envelope,P)
+			A,B,P=KeysAround(Keys1,Times[i])
+			Values[i],Envelopes[i]=Value,Envelope
+			ValueDeltas[i],EnvelopeDeltas[i]=mlerp(A.Value,B.Value,P)-Value,mlerp(A.Envelope,B.Envelope,P)-Envelope
+		end
+		return function(Alpha)
+			for i=1,Count do
+				Keypoints[i]=nsk(Times[i],Values[i]+ValueDeltas[i]*Alpha,max(Envelopes[i]+EnvelopeDeltas[i]*Alpha,0))
+			end
+			return ns(Keypoints)
+		end
+	end;
+	ColorSequence=function(V0,V1)
+		local Keys0,Keys1=V0.Keypoints,V1.Keypoints
+		local Times=MergeTimes(Keys0,Keys1)
+		local Count=#Times
+		local Lerps,Keypoints={},{}
+		for i=1,Count do
+			local A,B,P=KeysAround(Keys0,Times[i])
+			local Color=Color3LerpFunction(A.Value,B.Value,P)
+			A,B,P=KeysAround(Keys1,Times[i])
+			Lerps[i]=Color3Lerp(Color,Color3LerpFunction(A.Value,B.Value,P))
+		end
+		return function(Alpha)
+			for i=1,Count do
+				Keypoints[i]=csk(Times[i],Lerps[i](Alpha))
+			end
+			return cs(Keypoints)
+		end
+	end;
+}
+local GetLerper=function(From,To)
+	return (TypeLerpers[typeof(To)] or Step)(From,To)
+end
+
+local LerpTypes={
+	number=mlerp,
+	Vector3=vlerp,
+	Color3=Color3LerpFunction,
+	CFrame=function(V0,V1,Alpha)
+		return V0:Lerp(V1,Alpha)
+	end,
+	Vector2=function(V0,V1,Alpha)
+		return V0:Lerp(V1,Alpha)
+	end,
+	UDim2=function(V0,V1,Alpha)
+		return V0:Lerp(V1,Alpha)
+	end
+}
+for Type,Make in next,TypeLerpers do
+	LerpTypes[Type]=LerpTypes[Type] or function(V0,V1,Alpha)
+		return Make(V0,V1)(Alpha)
+	end
+end
+
+local QuadraticBezier=function(a,b,c,t)
+	local Lerp=LerpTypes[typeof(a)]
+	if Lerp then
+		return Lerp(Lerp(a,b,t),Lerp(b,c,t),t)
+	end
+end
+
+--[==[
+	BoatTween. One Heartbeat runs all of them
+]==]
+local Boat={}
+do
+	local Tween={}
+	Tween.__index=Tween
+	local Tweens={}
+	local Loop
+	
+	local StepTweens=function()
+		local Now=osclock()
+		local i=1
+		while i<=#Tweens do
+			local Object=Tweens[i]
+			if Object._Playing then
+				local Success,Error=pcall(Object._Step,Object,Now)
+				if not Success then
+					Object._Playing=false
+					warn("BoatTween:",Error)
+				end
+			end
+			if Object._Playing then
+				i+=1
+			else
+				local Last=#Tweens
+				Tweens[i]=Tweens[Last]
+				Tweens[Last]=nil
+				Object._Listed=nil
+			end
+		end
+		if #Tweens==0 and Loop then
+			Disconnect(Loop)
+			Loop=nil
+		end
+	end
+	local Start=function(self)
+		self._Playing=true
+		if not self._Listed then
+			self._Listed=true
+			Tweens[#Tweens+1]=self
+			Loop=Loop or Connect(Heartbeat,StepTweens)
+		end
+	end
+	
+	Tween._Set=function(self,Alpha)
+		local Object,Names,Lerpers=self.Instance,self._Names,self._Lerpers
+		for i=1,#Names do
+			Object[Names[i]]=Lerpers[i](Alpha)
+		end
+	end
+	Tween._Begin=function(self,Layer,Reverse)
+		if self._Repeat~=0 and Layer>self._Repeat then
+			self._Playing=false
+			self._Layer,self._Reverse=1,false
+			self.PlaybackState="Completed"
+			self.Completed:Fire()
+			return
+		end
+		self._Layer,self._Reverse,self._Elapsed=Layer,Reverse,0
+		self._Start=osclock()+self._Delay
+		self.PlaybackState=self._Delay>0 and "Delayed" or "Playing"
+		Start(self)
+	end
+	Tween._Step=function(self,Now)
+		local Elapsed=Now-self._Start
+		if Elapsed<0 then return end
+		self.PlaybackState="Playing"
+		local Reverse=self._Reverse
+		if Elapsed<self._Time then
+			self._Elapsed=Elapsed
+			local Alpha=Elapsed/self._Time
+			self:_Set(self._Ease(Reverse and 1-Alpha or Alpha))
+			return
+		end
+		self:_Set(Reverse and 0 or 1)
+		if self._Reverses and not Reverse then
+			self:_Begin(self._Layer,true)
+		else
+			self:_Begin(self._Layer+1,false)
+		end
+	end
+	Tween.Play=function(self)
+		self.Played:Fire()
+		self:_Begin(1,false)
+	end
+	Tween.Stop=function(self)
+		if self._Playing then
+			self._Playing=false
+			self.PlaybackState="Cancelled"
+			self.Stopped:Fire()
+		end
+	end
+	Tween.Resume=function(self)
+		self._Start=osclock()-self._Elapsed
+		self.PlaybackState="Playing"
+		Start(self)
+		self.Resumed:Fire()
+	end
+	Tween.Destroy=function(self)
+		if not self.Completed then return end
+		self.Completed:DisconnectAll()
+		self.Stopped:DisconnectAll()
+		self.Resumed:DisconnectAll()
+		self.Played:DisconnectAll()
+		tclear(self)
+	end
+	
+	Boat.Create=function(self,Object,Data)
+		if not Object or typeof(Object)~="Instance" then
+			return warn("Invalid object to tween:",Object)
+		end
+		Data=type(Data)=="table" and Data or {}
+		local Names,Lerpers={},{}
+		for Property,EndValue in next,type(Data.Goal)=="table" and Data.Goal or {} do
+			Names[#Names+1]=Property
+			Lerpers[#Lerpers+1]=GetLerper(Object[Property],EndValue)
+		end
+		return setmetatable({
+			Instance=Object,
+			PlaybackState="Begin",
+			Completed=NewSignal(),
+			Resumed=NewSignal(),
+			Stopped=NewSignal(),
+			Played=NewSignal(),
+			_Names=Names,
+			_Lerpers=Lerpers,
+			_Ease=GetEase(Data.EasingStyle,Data.EasingDirection),
+			_Time=max(tonumber(Data.Time) or 1,0.001),
+			_Delay=max(tonumber(Data.DelayTime) or 0,0),
+			_Repeat=max(tonumber(Data.RepeatCount) or 0,-1)+1,
+			_Reverses=Data.Reverses,
+			_Layer=1,
+			_Reverse=false,
+			_Elapsed=0,
+			_Playing=false
+		},Tween)
+	end
+end
+
+--[==[
+	Custom IDs
+]==]
+local Internal={_ids={},_counter=0}
+Internal.NewId=function(index)
+	local id=Internal._ids[index]
+	if not id then
+		Internal._counter+=1
+		id=sformat("%X%X%X",floor(osclock()*1e6),Internal._counter,mrandom(0,0xFFFFFF))
+		Internal._ids[index]=id
+	end
+	return id
+end
+
+--[==[
+	ObjectPool
+]==]
+local SimplePooler={}
+local PoolObjects={}
+
+local IsLoose=function(Part)
+	for _,Child in next,GetDescendants(Part) do
+		if not (IsA(Child,"SurfaceAppearance") or IsA(Child,"DataModelMesh") or IsA(Child,"Attachment")) then
+			return true
+		end
+	end
+	return false
+end
+local Place=function(Object,Container)
+	if Object.Loose then
+		Object.Container=Container
+	elseif Object.Part.Parent~=Container then
+		Object.Part.Parent=Container
+	end
+end
+local Show=function(Object,Transparency)
+	Object.Shown=true
+	Object.Part.Transparency=Transparency
+	if Object.Loose then
+		Object.Part.Parent=Object.Container
+	end
+end
+SimplePooler.Get=function(self,Name,Template,Container)
+	local Pool=PoolObjects[Name]
+	local Object=Pool and tremove(Pool)
+	while Object do
+		if pcall(Place,Object,Container) then
+			return Object
+		end
+		Object=tremove(Pool)
+	end
+	local Part=Clone(Template)
+	Part.Name=Internal.NewId(Name)
+	Part.Transparency=1
+	Part.CanCollide,Part.CanQuery,Part.CanTouch=false,false,false
+	Part.Massless=true
+	Part.Anchored=false
+	local Loose=IsLoose(Part)
+	local Motor=new("Motor6D")
+	Motor.Part0=Terrain
+	Motor.Part1=Part
+	Motor.Parent=Part
+	Object={Part=Part,Motor=Motor,Pool=Name,Loose=Loose,Shown=false}
+	Place(Object,Container)
+	return Object
+end
+SimplePooler.Send=function(self,Object)
+	local Part=Object.Part
+	local Pool=PoolObjects[Object.Pool]
+	if not Pool then
+		Pool={}
+		PoolObjects[Object.Pool]=Pool
+	end
+	if #Pool>=Settings.PoolLimit then
+		Destroy(Part)
+		return
+	end
+	Object.Shown=false
+	if Object.Loose then
+		Part.Parent=nil
+	else
+		Part.Transparency=1
+	end
+	if Object.Solid then
+		Object.Solid=false
+		Part.CanCollide=false
+	end
+	if Object.Locked then
+		Object.Locked=false
+		Object.Motor.Part0=Terrain
+	end
+	if Object.Beams then
+		for _,Beam in next,Object.Beams do
+			Beam.Enabled=false
+		end
+	end
+	if Object.Trail then
+		Object.Trail.Enabled=false
+	end
+	if Object.Light then
+		Object.Light.Enabled=false
+	end
+	Pool[#Pool+1]=Object
+end
+SimplePooler.DestroyAll=function(self)
+	for _,Pool in next,PoolObjects do
+		for i=1,#Pool do
+			Destroy(Pool[i].Part)
+		end
+	end
+	tclear(PoolObjects)
+end
+
+--[==[
+	Reading what you give it
+]==]
+local Loaded={}
+local References={}
+local Queue={}
+local Actives={}
+local Bindings={}
+local Added={}
+local Running={}
+local VisualCount=0
+local Destroyed=false
+local MainMaid=Maid.new()
+local OwnFolder
+
+local CanSpawn=function()
+	return not Destroyed and Settings.Active and VisualCount<Settings.Limit
+end
+local GetFolder=function(Data)
+	local Folder=Data and Data.Folder or Settings.Folder
+	if Folder then return Folder end
+	if not (OwnFolder and OwnFolder.Parent) then
+		OwnFolder=new("Folder")
+		OwnFolder.Name=Internal.NewId("Folder")
+		OwnFolder.Parent=Workspace
+	end
+	return OwnFolder
+end
+local Option=function(Value,Index)
+	if type(Value)=="function" then
+		return Value(Index)
+	end
+	return Value
+end
+
+local ToNumber=function(Value)
+	if typeof(Value)=="NumberRange" then
+		return NextNumber(rng,Value.Min,Value.Max)
+	end
+	return type(Value)=="number" and Value or error("should be a number",0)
+end
+local Proportions=v3_1
+local ToSize=function(Value)
+	local Type=typeof(Value)
+	if Type=="Vector3" then
+		return Value
+	elseif Type=="number" or Type=="NumberRange" then
+		return Proportions*ToNumber(Value)
+	end
+	return error("should be a number or a Vector3",0)
+end
+local ToColor=function(Value)
+	local Type=typeof(Value)
+	if Type=="Color3" then
+		return Value
+	elseif Type=="string" then
+		return smatch(Value,"^#?%x%x%x%x%x%x$") and fromHex(Value) or bc(Value).Color
+	elseif Type=="BrickColor" then
+		return Value.Color
+	end
+	return error('should be a Color3 or "#rrggbb"',0)
+end
+local ToCFrame=function(Value)
+	local Type=typeof(Value)
+	if Type=="CFrame" then
+		return Value
+	elseif Type=="Vector3" then
+		return cf(Value)
+	end
+	return error("should be a CFrame or a Vector3",0)
+end
+local ToVector=function(Value)
+	if type(Value)=="table" then
+		return v3(Value[1] or 0,Value[2] or 0,Value[3] or 0)
+	end
+	return typeof(Value)=="Vector3" and Value or error("should be a Vector3",0)
+end
+local ToAny=function(Value)
+	return Value
+end
+local ToColors=function(Value)
+	return typeof(Value)=="ColorSequence" and Value or cs(ToColor(Value))
+end
+local ToNumbers=function(Value)
+	return typeof(Value)=="NumberSequence" and Value or ns(ToNumber(Value))
+end
+local ToTexture=function(Value)
+	return Value and tonumber(smatch(tostring(Value),"%d+"))
+end
+local ToMaterial=function(Value)
+	if type(Value)=="string" then
+		return enum.Material[Value]
+	end
+	return Value
+end
+local IsLive=function(Value)
+	return typeof(Value)=="Instance" or (type(Value)=="table" and rawget(Value,"_type")~=nil)
+end
+
+local ByFirst=function(a,b)
+	return a[1]<b[1]
+end
+local Reading
+local ReadTrack=function(Name,Value,Convert,Ease,Index,Legacy)
+	Reading=Name
+	Value=Option(Value,Index)
+	if Convert==ToColor and IsLive(Value) then
+		Value=Value.Value
+	end
+	local Type=typeof(Value)
+	if (Type=="NumberSequence" and Convert==ToNumber) or (Type=="ColorSequence" and Convert==ToColor) then
+		local Keys={}
+		for i,Key in next,Value.Keypoints do
+			Keys[i]={Key.Time,Key.Value}
+		end
+		Value=Keys
+	elseif type(Value)~="table" then
+		Value=Convert(Value)
+		Reading=nil
+		return {First=Value}
+	end
+	local Count=#Value
+	local Keyed=type(Value[1])=="table"
+	if Count<2 then
+		Value=Convert(Keyed and Value[1][2] or Value[1])
+		Reading=nil
+		return {First=Value}
+	end
+	if Keyed then
+		Value=tclone(Value)
+		tsort(Value,ByFirst)
+	end
+	local Times,Lerpers,Eases,Moves={},{},{},false
+	local First=Convert(Keyed and Value[1][2] or Value[1])
+	local Before=First
+	Times[1]=Keyed and Value[1][1] or 0
+	for i=2,Count do
+		local Key=Value[i]
+		local Now=Convert(Keyed and Key[2] or Key)
+		Times[i]=Keyed and Key[1] or (i-1)/(Count-1)
+		Lerpers[i-1]=(Legacy and typeof(Now)=="Color3" and TypeLerpers.LegacyColor3 or GetLerper)(Before,Now)
+		Eases[i-1]=Keyed and Key[3] and ReadEase(Key[4] and {Key[3],Key[4]} or Key[3]) or false
+		Moves=Moves or Now~=Before
+		Before=Now
+	end
+	Reading=nil
+	return {First=First,Moves=Moves,Index=1,Last=Count-1,Times=Times,Lerpers=Lerpers,Eases=Eases,Ease=not Keyed and Ease,Keyed=Keyed}
+end
+local EaseOf=function(Data,Name,Default)
+	local Ease=Data.Ease
+	if type(Ease)=="table" and Ease[1]==nil then
+		Ease=Ease[Name]
+	end
+	return ReadEase(Ease) or Default
+end
+local WithEnd=function(Data,Name,Default,Own)
+	local Value,End=Data[Name],Data["End"..Name]
+	if End==nil then
+		return Value==nil and Default or Value
+	end
+	if Value==nil then
+		Value=Own
+	end
+	return {Value,End}
+end
+local ValueAt=function(Track,Time)
+	local Ease=Track.Ease
+	if Ease then
+		Time=Ease(Time)
+	end
+	local Times,i,Last=Track.Times,Track.Index,Track.Last
+	while i<Last and Time>Times[i+1] do i+=1 end
+	while i>1 and Time<Times[i] do i-=1 end
+	Track.Index=i
+	local Length=Times[i+1]-Times[i]
+	local Alpha=Length>0 and (Time-Times[i])/Length or 1
+	if Track.Keyed then
+		Alpha=clamp(Alpha,0,1)
+	end
+	Ease=Track.Eases[i]
+	return Track.Lerpers[i](Ease and Ease(Alpha) or Alpha)
+end
+
+local FindPlace=function(Where)
+	local Type=typeof(Where)
+	if Type=="CFrame" then
+		return {CFrame=Where,Turns=true}
+	elseif Type=="Vector3" then
+		return {CFrame=cf(Where)}
+	elseif Type~="Instance" then
+		return error(`where? Give it a part,attachment,character,CFrame or Vector3 (it got {Where==nil and "nothing" or Type})`,0)
+	end
+	if IsA(Where,"Player") then
+		Where=Where.Character or error("that player has no character right now",0)
+	end
+	if IsA(Where,"Attachment") then
+		local Part=Where:FindFirstAncestorWhichIsA("BasePart")
+		return {Part=Part,Offset=Part and Part.CFrame:ToObjectSpace(Where.WorldCFrame),CFrame=Where.WorldCFrame,Attachment=Where}
+	end
+	local Part=IsA(Where,"BasePart") and Where or FindFirstChild(Where,"HumanoidRootPart") or (IsA(Where,"Model") and Where.PrimaryPart) or Where:FindFirstChildWhichIsA("BasePart",true)
+	if not Part then
+		return error(`there's no part in "{Where.Name}"`,0)
+	end
+	return {Part=Part,Offset=cf_0,CFrame=Part.CFrame}
+end
+local PlaceNow=function(Place)
+	if Place.Attachment then
+		return Place.Attachment.WorldCFrame
+	end
+	return Place.Part and Place.Part.CFrame*Place.Offset or Place.CFrame
+end
+
+--// Handles
+local Handle={}
+Handle.__index=Handle
+local LetGo=function(self)
+	self.Left-=1
+	if self.Left<=0 and self.Playing then
+		self.Playing=false
+		if self.Done then
+			spawn(self.Done)
+		end
+		local Waiting=self.Waiting
+		if Waiting then
+			self.Waiting=nil
+			for _,Thread in next,Waiting do
+				spawn(Thread)
+			end
+		end
+	end
+end
+Handle.Stop=function(self)
+	self.Stopped=true
+end
+Handle.Finish=function(self)
+	self.Finishing=true
+end
+Handle.Wait=function(self)
+	if self.Playing then
+		self.Waiting=self.Waiting or {}
+		tinsert(self.Waiting,crunning())
+		cyield()
+	end
+end
+Handle.Destroy=Handle.Stop
+Handle.Disconnect=Handle.Stop
+
+--// Options
+local Options
+do
+	local Common="Time Color EndColor Transparency EndTransparency Ease Delay Count Every Folder Done Group "
+	local Motion="Follow To Reverse Repeat Offset Turn Scatter Spin Move Velocity Spread Gravity Acceleration Drag Look Wobble WobbleSpeed Pivot Size EndSize Texture Glow EndGlow Properties EndProperties "
+	Options={
+		Part=Common..Motion.."Scale Material Reflectance GlowColor EndGlowColor Light EndLight LightRange LegacyLerp Flipbook FlipbookFPS Frame Ghosts GhostTime Trail TrailWidth TrailColor Stretch Bounce Times",
+		Slash=Common..Motion.."Width EndWidth Curve EndCurve Brightness Core CoreWidth Taper Ghosts GhostTime Sparks Dust",
+		Bolt=Common.."Segments Width EndWidth Bend Core Glow Branches Flicker Strike Impact",
+		Lightning=Common.."Core Glow Branches Sparks Segments Width Bend Curve Speed Steady Repeat Shape Seed MinRadius MaxRadius Frequency MinThickness MaxThickness MinTransparency MaxTransparency PulseLength FadeLength ContractFrom ColorSpeed",
+		Rocks=Common.."Radius Rings Size Style Solid Ignore Direction Params Radii Rise Wave Sink Dust Chunks",
+		Dust=Common.."Radius Size Speed Texture"
+	}
+	for Kind,Names in next,Options do
+		local Set={}
+		for Name in string.gmatch(Names,"%a+") do
+			Set[Name]=true
+		end
+		Options[Kind]=Set
+	end
+end
+local Meant={CFrame="At",Position="At",Part="Follow",Rotation="Turn",Style="Ease",Parent="Folder",Speed="Velocity",Range="Radius",Goal="TweenEffect"}
+local Aliases={
+	Alpha="Time",TweenTime="Time",Lifetime="Time",Duration="Time",DespawnTime="Time",Colour="Color",ColorUpdater="Color",EndColour="EndColor",Container="Folder",EndCFrame="To",
+	Loop="Repeat",Loops="Repeat",Easing="Ease",EasingStyle="Ease",Amount="Count",MaxRocks="Count",VelocityAffectsRotation="Look",NoiseStrength="Wobble",NoiseSpeed="WobbleSpeed",
+	TextureId="Texture",EmissiveStrength="Glow",EmissiveTint="GlowColor",EndEmissiveStrength="EndGlow",EndEmissiveTint="EndGlowColor",Collision="Solid",Thickness="Width",
+	AnimationSpeed="Speed",ColorOffsetSpeed="ColorSpeed",MinThicknessMultiplier="MinThickness",MaxThicknessMultiplier="MaxThickness",FlipbookFramerate="FlipbookFPS"
+}
+local Clean=function(Data)
+	Data=Data or {}
+	local New
+	for Name,Value in next,Data do
+		local Real=Aliases[Name]
+		if Real or Name=="TextureData" or Name=="RotSpeed" or Name=="Ice" or Name=="Snow" then
+			New=New or tclone(Data)
+			New[Name]=nil
+			if Name=="TextureData" then
+				for Each,Own in next,Value do
+					New[Aliases[Each] or Each]=Own
+				end
+			elseif Name=="RotSpeed" then
+				New.Spin=ToVector(Value)*57.29577951308232
+			elseif not Real then
+				New.Style=Value and Name or New.Style
+			elseif Data[Real]==nil then
+				New[Real]=Value
+			end
+		end
+	end
+	return New or Data
+end
+local CheckOptions=function(Kind,Data)
+	local Set=Options[Kind]
+	for Name in next,Data do
+		if not Set[Name] then
+			WarnOnce(`FX:{Kind} has no option "{Name}"{Meant[Name] and `: use {Meant[Name]}` or Kind=="Part" and " (a property of the part goes in Properties={...})" or ""}`)
+		end
+	end
+end
+
+local With=function(Defaults,Data)
+	local New=tclone(Clean(Data))
+	for Name,Value in next,Defaults do
+		if New[Name]==nil then
+			New[Name]=type(Value)=="table" and New["End"..Name]~=nil and Value[1] or Value
+		end
+	end
+	return New
+end
+local Amount=function(Value,Usual)
+	if type(Value)=="table" then
+		Value=Value.Count or true
+	end
+	return Value==true and Usual or tonumber(Value) or 0
+end
+local Over=function(Usual,Value,Keep)
+	if type(Value)=="table" then
+		for Name,Own in next,Clean(Value) do
+			if not (Keep and Name=="Count") then
+				Usual[Name]=Own
+			end
+		end
+	end
+	return Usual
+end
+
+local Begin=function(Handle,Kind,Make,Index)
+	if Handle.Stopped or not CanSpawn() then
+		return LetGo(Handle)
+	end
+	local Success,Effect=pcall(Make,Index,Handle)
+	if Success and Effect and not Destroyed then
+		Effect.Handle=Handle
+		VisualCount+=1
+		Actives[#Actives+1]=Effect
+		return
+	end
+	LetGo(Handle)
+	if not Success then
+		WarnOnce(`FX:{Kind}: {Reading and Reading.." " or ""}{Effect}`)
+		Reading=nil
+	end
+end
+local Run=function(Kind,Data,Make,Count,Loads)
+	CheckOptions(Kind,Data)
+	Count=max(floor(Count or Data.Count or 1),1)
+	local Every,Delay=Data.Every or 0,Data.Delay or 0
+	local New=Data.Group
+	if New and New.Playing then
+		New.Left+=Count
+	else
+		New=setmetatable({Playing=true,Left=Count,Done=Data.Done},Handle)
+	end
+	local Now=osclock()
+	for Index=1,Count do
+		local Later=Delay+Every*(Index-1)
+		if Later>0 then
+			Queue[#Queue+1]={Now+Later,New,Kind,Make,Index}
+		elseif Loads then
+			spawn(Begin,New,Kind,Make,Index)
+		else
+			Begin(New,Kind,Make,Index)
+		end
+	end
+	return New
+end
+
+--[==[
+	Main
+]==]
+local FX={}
+
+local PartTemplate=new("Part");PartTemplate.Material=enum.Material.Neon;PartTemplate.Color=WHITE_COLOR3;PartTemplate.Transparency=1;PartTemplate.CanCollide=false;PartTemplate.CanQuery=false;PartTemplate.CanTouch=false;PartTemplate.AudioCanCollide=false;PartTemplate.Anchored=true;PartTemplate.Massless=true;PartTemplate.CastShadow=false
+PartTemplate.Size=v3_1*4
+PartTemplate.TopSurface,PartTemplate.BottomSurface=enum.SurfaceType.Smooth,enum.SurfaceType.Smooth
+local CylinderTemplate=Clone(PartTemplate);CylinderTemplate.Shape=enum.PartType.Cylinder
+local RockTemplate=Clone(PartTemplate);RockTemplate.CastShadow=true
+local BallTemplate=Clone(PartTemplate);BallTemplate.Shape=enum.PartType.Ball
+local WedgeTemplate=Clone(PartTemplate);WedgeTemplate.Shape=enum.PartType.Wedge
+local StreakTemplate=Clone(PartTemplate)
+do
+	local Mesh=new("SpecialMesh")
+	Mesh.MeshType=enum.MeshType.Sphere
+	Mesh.Parent=StreakTemplate
+end
+local Shapes={Block=PartTemplate,Ball=BallTemplate,Cylinder=CylinderTemplate,Wedge=WedgeTemplate,_Streak=StreakTemplate}
+for _,Template in next,{PartTemplate,CylinderTemplate,RockTemplate,BallTemplate,WedgeTemplate,StreakTemplate} do
+	MainMaid:GiveTask(Template)
+end
+
+local FindReference=function(Name)
+	local Reference=References[Name]
+	if Reference then
+		return Reference
+	end
+	local Folder,Child=smatch(Name,"^([^/]+)/([^/]+)")
+	if Folder then
+		Reference=Loaded[Folder] and FindFirstChild(Loaded[Folder],Child)
+	else
+		Reference=Loaded[Name] or Shapes[Name]
+	end
+	if not (Reference and IsA(Reference,"BasePart")) then
+		local Names={}
+		for Each,Thing in next,Loaded do
+			if IsA(Thing,"BasePart") then
+				tinsert(Names,Each)
+			else
+				for _,Child2 in next,GetChildren(Thing) do
+					if IsA(Child2,"BasePart") then
+						tinsert(Names,`{Each}/{Child2.Name}`)
+					end
+				end
+			end
+		end
+		tsort(Names)
+		return error(`there's no part called "{Name}". There is: Ball,Block,Cylinder,Wedge{#Names>0 and "," or " (FX:Load brings in your own)"}{table.concat(Names,",",1,math.min(#Names,30))}`,0)
+	end
+	References[Name]=Reference
+	return Reference
+end
+
+local EditableImages={}
+local LoadImage,ApplyTexture,LoadFrames,ReadFlipbook,ShowFrame
+do
+	local contentfa,contentfo=Content.fromAssetId,Content.fromObject
+	local CreateEditableImage,CreateEditableImageAsync,CreateSurfaceAppearanceAsync=AssetService.CreateEditableImage,AssetService.CreateEditableImageAsync,AssetService.CreateSurfaceAppearanceAsync
+	local LoadingImages={}
+	LoadImage=function(id)
+		while LoadingImages[id] do
+			task.wait()
+		end
+		local EditableImage=EditableImages[id]
+		if EditableImage==nil then
+			LoadingImages[id]=true
+			local success,image=pcall(CreateEditableImageAsync,AssetService,contentfa(id))
+			LoadingImages[id]=nil
+			EditableImage=success and image or false
+			EditableImages[id]=EditableImage
+			if not EditableImage then
+				warn("Cannot create EditableImage",id,image)
+			end
+		end
+		return EditableImage
+	end
+
+	ReadFlipbook=function(Texture,Flipbook)
+		if type(Texture)=="table" then
+			local Ids={}
+			for i,Id in next,Texture do
+				Ids[i]=ToTexture(Id)
+			end
+			return #Ids>0 and {Key=table.concat(Ids,","),Ids=Ids} or nil
+		end
+		local Id=ToTexture(Texture)
+		if not (Id and Flipbook) then
+			return nil
+		end
+		local Columns,Rows,Count=Flipbook,nil,nil
+		if type(Flipbook)=="table" then
+			Columns,Rows,Count=Flipbook[1],Flipbook[2],Flipbook[3]
+		elseif type(Flipbook)=="string" then
+			Columns,Rows=smatch(Flipbook,"(%d+)%D+(%d+)")
+		end
+		Columns=max(floor(tonumber(Columns) or 1),1)
+		Rows=max(floor(tonumber(Rows) or Columns),1)
+		Count=clamp(floor(tonumber(Count) or Columns*Rows),1,Columns*Rows)
+		return {Key=`{Id}/{Columns}x{Rows}/{Count}`,Id=Id,Columns=Columns,Rows=Rows,Count=Count}
+	end
+	local FrameSets={}
+	LoadFrames=function(Book)
+		local Key=Book.Key
+		while LoadingImages[Key] do
+			task.wait()
+		end
+		if FrameSets[Key]~=nil then
+			return FrameSets[Key]
+		end
+		LoadingImages[Key]=true
+		local Images={}
+		local Success,Error=pcall(function()
+			if Book.Ids then
+				for i,Id in next,Book.Ids do
+					Images[i]=LoadImage(Id) or error("a picture is missing",0)
+				end
+				return
+			end
+			local Sheet=CreateEditableImageAsync(AssetService,contentfa(Book.Id))
+			local Cell=Vector2.new(floor(Sheet.Size.X/Book.Columns),floor(Sheet.Size.Y/Book.Rows))
+			for i=0,Book.Count-1 do
+				local Image=CreateEditableImage(AssetService,{Size=Cell}) or error("no memory left for it",0)
+				Images[i+1],EditableImages[`{Key}/{i}`]=Image,Image
+				Image:WritePixelsBuffer(Vector2.new(0,0),Cell,Sheet:ReadPixelsBuffer(Vector2.new(i%Book.Columns*Cell.X,i//Book.Columns*Cell.Y),Cell))
+			end
+			Sheet:Destroy()
+		end)
+		LoadingImages[Key]=nil
+		FrameSets[Key]=Success and Images or false
+		if not Success then
+			warn("Cannot make the flipbook",Key,Error)
+		end
+		return FrameSets[Key]
+	end
+
+	local Appearance=function(EditableImage)
+		local success,SurfaceAppearance=pcall(CreateSurfaceAppearanceAsync,AssetService,{ColorMap=contentfo(EditableImage),EmissiveMask=contentfo(EditableImage)})
+		if success and SurfaceAppearance then
+			SurfaceAppearance.AlphaMode=enum.AlphaMode.Transparency
+			return SurfaceAppearance
+		end
+	end
+	ApplyTexture=function(meshpart,What)
+		if type(What)~="table" then
+			local EditableImage=LoadImage(What)
+			local Picture=EditableImage and Appearance(EditableImage)
+			if Picture then
+				Picture.Parent=meshpart
+			end
+			return Picture or nil
+		end
+		local Images=LoadFrames(What)
+		if not Images then
+			return nil
+		end
+		local Frames,Left={},#Images
+		for i,Image in next,Images do
+			spawn(function()
+				Frames[i]=Appearance(Image)
+				Left-=1
+			end)
+		end
+		while Left>0 do
+			task.wait()
+		end
+		for i=1,#Images do
+			if not Frames[i] then
+				return nil
+			end
+		end
+		Frames[1].Parent=meshpart
+		return Frames[1],Frames
+	end
+	ShowFrame=function(Object,Index,Effect)
+		local Old,New=Object.Texture,Object.Frames[Index]
+		if Old==New then
+			return
+		end
+		New.Color,New.EmissiveStrength,New.EmissiveTint=Old.Color,Old.EmissiveStrength,Old.EmissiveTint
+		Old.Parent=nil
+		New.Parent=Object.Part
+		Object.Texture,Object.Frame=New,Index
+		if Effect then
+			for _,Track in next,Effect.Tracks do
+				if Track[1]==Old then
+					Track[1]=New
+				end
+			end
+			if Effect.LiveTarget==Old then
+				Effect.LiveTarget=New
+			end
+		end
+	end
+end
+
+--// Mop the floor
+local GetFloor
+do
+	local Find=function(From,Direction,Params,Skip)
+		for _=1,6 do
+			local Result=Raycast(Workspace,From,Direction,Params)
+			if not (Result and Skip) then
+				return Result
+			end
+			local Owner=Result.Instance:FindFirstAncestorWhichIsA("Model")
+			if not (Owner and FindFirstChildOfClass(Owner,"Humanoid")) then
+				return Result
+			end
+			Skip[#Skip+1]=Owner
+			Params.FilterDescendantsInstances=Skip
+		end
+		return nil
+	end
+	local Usual,Until=nil,0
+	GetFloor=function(Ignore,Params)
+		if Params then
+			return function(From,Direction)
+				return Find(From,Direction,Params)
+			end
+		end
+		if Usual and not Ignore and osclock()<Until then
+			return Usual
+		end
+		local Skip=Ignore and tclone(Ignore) or {}
+		Skip[#Skip+1]=GetFolder()
+		Params=RaycastParams.new()
+		Params.FilterType,Params.IgnoreWater=enum.RaycastFilterType.Exclude,true
+		Params.FilterDescendantsInstances=Skip
+		local New=function(From,Direction)
+			return Find(From,Direction or v3_010*-50,Params,Skip)
+		end
+		if not Ignore then
+			Usual,Until=New,osclock()+1
+		end
+		return New
+	end
+end
+local FloorColor=function(Result)
+	local Instance=Result.Instance
+	if IsA(Instance,"Terrain") then
+		local Success,Color=pcall(Instance.GetMaterialColor,Instance,Result.Material)
+		if Success then
+			return Color
+		end
+	end
+	return Instance.Color
+end
+local TrackNow=function(Track,Time)
+	return Track.Moves and ValueAt(Track,Time) or Track.First
+end
+
+--// Parts and slashes
+local AddTrack=function(Effect,Target,Property,Name,Value,Convert,Ease,Index,Legacy)
+	local Track=ReadTrack(Name,Value,Convert,Ease,Index,Legacy)
+	Target[Property]=Track.First
+	if Track.Moves then
+		tinsert(Effect.Tracks,{Target,Property,Track})
+	end
+end
+local Restore=function(Object,Target,Default)
+	local Touched=Object.Touched
+	if Touched then
+		Object.Touched=nil
+		for Name in next,Touched do
+			Target[Name]=Default[Name]
+		end
+	end
+end
+local AddProperties=function(Effect,Object,Target,Default,Data,Index)
+	local Properties,Ends=Data.Properties,Data.EndProperties
+	if not (Properties or Ends) then return end
+	Object.Touched={}
+	for Name,Value in next,Properties or {} do
+		Object.Touched[Name]=true
+		if not (Ends and Ends[Name]~=nil) then
+			AddTrack(Effect,Target,Name,Name,Value,ToAny,EaseOf(Data,Name),Index)
+		end
+	end
+	for Name,Value in next,Ends or {} do
+		Object.Touched[Name]=true
+		local From=Properties and Properties[Name]
+		if From==nil then
+			From=Default[Name]
+		end
+		AddTrack(Effect,Target,Name,Name,{From,Value},ToAny,EaseOf(Data,Name),Index)
+	end
+end
+local Slower=TweenFunctions.Quad.Out
+local ReadMotion=function(Effect,Object,Place,Data,Index)
+	local Follow=Data.Follow and Place.Part
+	if Follow then
+		Object.Locked=true
+		Object.Motor.Part0=Follow
+		Effect.Follow=Follow
+	end
+	local Base=Follow and Place.Offset or Place.CFrame
+	if Data.Offset then
+		Base*=ToCFrame(Option(Data.Offset,Index))
+	end
+	local Forward=Base.LookVector
+	if Data.Turn then
+		local Turn=Option(Data.Turn,Index)
+		Turn=typeof(Turn)=="Vector3" and Turn or v3_010*ToNumber(Turn)
+		Base*=angles(math.rad(Turn.X),math.rad(Turn.Y),math.rad(Turn.Z))
+	end
+	if Data.Scatter then
+		local Way=v3(NextNumber(rng,-1,1),NextNumber(rng,-1,1),NextNumber(rng,-1,1))
+		Base+=(vmagnitude(Way)>1 and vnormalize(Way) or Way)*ToNumber(Option(Data.Scatter,Index))
+	end
+	Effect.Base=Base
+	if Data.To then
+		Effect.To,Effect.ToEase=FindPlace(Option(Data.To,Index)),EaseOf(Data,"To",Slower)
+	end
+	if Data.Move then
+		local Move=ReadTrack("Move",Data.Move,ToCFrame,EaseOf(Data,"Move",Slower),Index)
+		if Move.Moves then
+			Effect.Move=Move
+		else
+			Effect.Base*=Move.First
+		end
+	end
+	local Velocity=Option(Data.Velocity,Index)
+	if Velocity or Data.Gravity or Data.Acceleration or Data.Bounce then
+		if type(Velocity)=="number" or typeof(Velocity)=="NumberRange" then
+			Velocity=Forward*ToNumber(Velocity)
+		end
+		Velocity=Velocity and ToVector(Velocity) or v3_0
+		local Speed=vmagnitude(Velocity)
+		if Data.Spread and Speed>0 then
+			local Spread=math.rad(Data.Spread)
+			local Up=abs(Velocity.Y)>Speed*0.99 and v3(1,0,0) or v3_010
+			Velocity=(cfl(v3_0,Velocity,Up)*angles(NextNumber(rng,-Spread,Spread),NextNumber(rng,-Spread,Spread),0)).LookVector*Speed
+		end
+		Effect.Velocity,Effect.Drag=Velocity,abs(Data.Drag or 0)
+		Effect.Acceleration=(Data.Acceleration and ToVector(Data.Acceleration) or v3_0)-v3_010*(Data.Gravity or Data.Bounce and 60 or 0)
+		if Data.Bounce and not Follow then
+			Effect.Bounce=type(Data.Bounce)=="number" and Data.Bounce or 0.45
+		end
+	end
+	if Data.Wobble then
+		Effect.Wobble,Effect.WobbleSpeed,Effect.Seed=ToNumber(Data.Wobble),Data.WobbleSpeed or 1,v3(mrandom(),mrandom(),mrandom())*1000
+	end
+	if Data.Spin then
+		local Spin=Option(Data.Spin,Index)
+		Spin=typeof(Spin)=="Vector3" and Spin or type(Spin)=="table" and ToVector(Spin) or v3_010*ToNumber(Spin)
+		Effect.Spin=Spin*math.rad(1)
+	end
+	Effect.Look,Effect.Pivot=Data.Look,Data.Pivot
+	Effect.Moving=Effect.To or Effect.Move or Effect.Velocity or Effect.Wobble or Effect.Spin
+end
+local BounceOn=function(self,Elapsed)
+	if not self.Spot or Elapsed<self.SpotTime then
+		self.Spot,self.Speed,self.SpotTime,self.FloorAt=self.Base.Position,self.Velocity,0,nil
+	end
+	local Left=Elapsed-self.SpotTime
+	self.SpotTime=Elapsed
+	local Spot,Speed=self.Spot,self.Speed
+	while Left>1e-5 do
+		local Step=math.min(Left,1/30)
+		Left-=Step
+		Speed+=self.Acceleration*Step
+		if self.Drag>0 then
+			Speed*=exp(-self.Drag*Step)
+		end
+		local Before=Spot
+		Spot+=Speed*Step
+		if Speed.Y<0 then
+			local FloorAt=self.FloorAt
+			if not FloorAt or abs(FloorAt.X-Spot.X)+abs(FloorAt.Z-Spot.Z)>3 then
+				local Result=GetFloor()(v3(Spot.X,Before.Y+1,Spot.Z))
+				local Size=self.Object.Part.Size
+				FloorAt=v3(Spot.X,Result and Result.Position.Y+math.min(Size.X,Size.Y,Size.Z)*0.5 or -1e6,Spot.Z)
+				self.FloorAt=FloorAt
+			end
+			if Spot.Y<FloorAt.Y then
+				Spot=v3(Spot.X,FloorAt.Y,Spot.Z)
+				local Up=-Speed.Y*self.Bounce
+				Speed=v3(Speed.X*0.65,Up>3 and Up or 0,Speed.Z*0.65)
+			end
+		end
+	end
+	self.Spot,self.Speed=Spot,Speed
+	return Speed
+end
+local MotionAt=function(self,Time,Elapsed)
+	local CFrame=self.Base
+	local Way
+	local To=self.To
+	if To then
+		local Goal=PlaceNow(To)
+		if self.Follow then
+			Goal=self.Follow.CFrame:ToObjectSpace(Goal)
+		end
+		if not To.Turns then
+			Goal=CFrame.Rotation+Goal.Position
+		end
+		Way=Goal.Position-CFrame.Position
+		CFrame=CFrame:Lerp(Goal,self.ToEase(Time))
+	end
+	if self.Move then
+		CFrame*=ValueAt(self.Move,Time)
+	end
+	local Velocity=self.Velocity
+	if self.Bounce then
+		Way=BounceOn(self,Elapsed)
+		CFrame=CFrame.Rotation+self.Spot
+	elseif Velocity then
+		local Acceleration,Drag=self.Acceleration,self.Drag
+		if Drag>1e-4 then
+			local Decay=exp(-Drag*Elapsed)
+			local Slowed=(1-Decay)/Drag
+			CFrame+=Velocity*Slowed+Acceleration*((Elapsed-Slowed)/Drag)
+			Way=Velocity*Decay+Acceleration*Slowed
+		else
+			CFrame+=Velocity*Elapsed+Acceleration*(0.5*Elapsed*Elapsed)
+			Way=Velocity+Acceleration*Elapsed
+		end
+	end
+	if self.Look and Way and vmagnitude(Way)>1e-3 then
+		local Position=CFrame.Position
+		CFrame=cfl(Position,Position+Way)
+	end
+	if self.Wobble then
+		local Seed,Moment=self.Seed,Elapsed*self.WobbleSpeed
+		local X,Y,Z=Seed.X,Seed.Y,Seed.Z
+		CFrame+=v3(noise(X+Moment,Y,Z),noise(X,Y+Moment,Z),noise(X,Y,Z+Moment))*self.Wobble
+	end
+	local Spin=self.Spin
+	if Spin then
+		CFrame*=angles(Spin.X*Elapsed,Spin.Y*Elapsed,Spin.Z*Elapsed)
+	end
+	return CFrame,Way
+end
+local UpdateObject=function(self,Now)
+	local Object=self.Object
+	local First=not Object.Shown
+	if First then
+		self.Start=Now
+	end
+	local Passed,Round=Now-self.Start,self.Round
+	if self.Handle.Finishing and not self.Last then
+		self.Last=true
+		self.Rounds=math.min(self.Rounds,floor(Passed/Round)+1)
+	end
+	if Passed>=Round*self.Rounds and not First then
+		return true
+	end
+	local Time=(self.Rounds>1 and Passed%Round or Passed)/self.Time
+	if Time>1 then
+		Time=max(2-Time,0)
+	end
+
+	local Now2=Object.Motor.Transform
+	if self.Moving or First then
+		local CFrame,Way=self.Base,nil
+		if self.Moving then
+			CFrame,Way=MotionAt(self,Time,Time*self.Time)
+		end
+		Now2=self.Pivot and CFrame*self.Pivot or CFrame
+		Object.Motor.Transform=Now2
+		if self.Stretch then
+			local Size=TrackNow(self.Sizes,Time)
+			Object.Part.Size=v3(Size.X,Size.Y,Size.Z+(Way and vmagnitude(Way) or 0)*self.Stretch*clamp(Size.Z*4,0,1))
+		end
+	end
+	if First then
+		if self.Beams then
+			Object.Shown=true
+			for _,Each in next,self.Beams do
+				Each[1].Enabled=true
+			end
+		else
+			Show(Object,self.Transparency)
+			if self.Light then
+				self.Light.Enabled=true
+			end
+		end
+	elseif self.Trail then
+		self.Trail:Clear()
+		self.Trail.Enabled=true
+		self.Trail=nil
+	end
+	if self.Flips then
+		local Count=#Object.Frames
+		ShowFrame(Object,(self.FlipFPS and floor(Passed*self.FlipFPS+1e-4)%Count or math.min(floor(Time*Count+1e-4),Count-1))+1,self)
+	end
+	local Tracks=self.Tracks
+	for i=1,#Tracks do
+		local Track=Tracks[i]
+		Track[1][Track[2]]=ValueAt(Track[3],Time)
+	end
+	local Live=self.Live
+	if Live then
+		local Value=Live.Value
+		if Value~=self.LastColor then
+			self.LastColor=Value
+			if self.Beams then
+				for _,Each in next,self.Beams do
+					if not Each[3] then
+						Each[1].Color=cs(Value)
+					end
+				end
+			else
+				self.LiveTarget.Color=Value
+			end
+		end
+	end
+	local Length=self.Length
+	if Length then
+		local Reach=TrackNow(Length,Time)
+		local Curve=self.Curve and TrackNow(self.Curve,Time) or Reach*1.33130557
+		self.Reach,self.Bow=Reach,Curve
+		Object.A0.Position,Object.A1.Position=v3_001*Reach,v3_001*-Reach
+		if self.Taper then
+			Object.Middle.Position=v3(Curve*0.75,0,0)
+		end
+		for _,Each in next,self.Beams do
+			local Beam,Half=Each[1],Each[2]
+			if Half==1 then
+				Beam.CurveSize0,Beam.CurveSize1=Curve/2,Reach/2
+			elseif Half==2 then
+				Beam.CurveSize0,Beam.CurveSize1=Reach/2,-Curve/2
+			else
+				Beam.CurveSize0,Beam.CurveSize1=Curve,-Curve
+			end
+		end
+	end
+	local Extra=self.Extra
+	if Extra and not First then
+		local World=self.Follow and self.Follow.CFrame*Now2 or Now2
+		for i=1,#Extra do
+			local Each=Extra[i]
+			if Passed>=Each.Next then
+				Each.Next=max(Each.Next+Each.Every,Passed)
+				Each.Make(self,World,Time)
+			end
+		end
+	end
+end
+local AddExtra=function(Effect,Every,Make)
+	Effect.Extra=Effect.Extra or {}
+	tinsert(Effect.Extra,{Next=Every,Every=Every,Make=Make})
+end
+local NewEffect=function(Object,Data,Time)
+	Time=max(ToNumber(Data.Time or Time),0.001)
+	return {
+		Update=UpdateObject,Object=Object,Tracks={},Start=0,Time=Time,Round=Data.Reverse and Time*2 or Time,
+		Rounds=Data.Repeat==true and huge or max(tonumber(Data.Repeat) or 1,1)
+	}
+end
+local Using=function(Object,Make)
+	local Success,Result=pcall(Make)
+	if Success and Result then
+		return Result
+	end
+	SimplePooler:Send(Object)
+	return not Success and error(Result,0) or nil
+end
+
+FX.Part=function(self,Name,At,Data)
+	if type(Name)~="string" then
+		Name,At,Data="Ball",Name,At
+	end
+	Data=Clean(Data)
+	local Book=ReadFlipbook(Data.Texture,Data.Flipbook)
+	local Wanted=Book and Book.Key or ToTexture(Data.Texture)
+	return Run("Part",Data,function(Index,Handle)
+		local Place,Reference=FindPlace(Option(At,Index)),FindReference(Name)
+		local Texture=Wanted
+		if Texture and not IsA(Reference,"MeshPart") then
+			Texture=nil
+			WarnOnce(`FX:Part: "{Name}" isn't a MeshPart,so it can't have a Texture`)
+		end
+		local Name=Name
+		if Data.Stretch and Reference==BallTemplate then
+			Name,Reference="_Streak",StreakTemplate
+		end
+		local Object=SimplePooler:Get(Texture and `{Name}/{Texture}` or Name,Reference,GetFolder(Data))
+		local Part=Object.Part
+		if Texture and not Object.Texture then
+			Object.Texture,Object.Frames=ApplyTexture(Part,Book or Texture)
+			if not CanSpawn() then
+				Destroy(Part)
+				return
+			end
+			Place=FindPlace(Option(At,Index))
+		end
+		return Using(Object,function()
+			local Effect=NewEffect(Object,Data,0.5)
+			if Object.Frames then
+				ShowFrame(Object,clamp(Data.Frame or 1,1,#Object.Frames))
+				Effect.Flips,Effect.FlipFPS=Data.Frame==nil,Data.FlipbookFPS
+			end
+			local Image=Texture and Object.Texture or nil
+			local Color,ColorTarget=Data.Color,Image or Part
+			local OwnColor,OwnSize=Image and WHITE_COLOR3 or Reference.Color,Reference.Size
+			Restore(Object,Part,Reference)
+			Part.Material,Part.Reflectance=ToMaterial(Data.Material) or Reference.Material,Data.Reflectance or Reference.Reflectance
+			Proportions=OwnSize/max(OwnSize.X,OwnSize.Y,OwnSize.Z,1e-3)
+			local Times=Data.Times or 1
+			local Sizes
+			if Data.Scale then
+				Sizes=ReadTrack("Scale",Data.Scale,function(Value)
+					return OwnSize*(typeof(Value)=="Vector3" and Value or ToNumber(Value))*Times
+				end,EaseOf(Data,"Scale",EaseOf(Data,"Size",Slower)),Index)
+			else
+				Sizes=ReadTrack("Size",WithEnd(Data,"Size",OwnSize,OwnSize),Times~=1 and function(Value)
+					return ToSize(Value)*Times
+				end or ToSize,EaseOf(Data,"Size",Slower),Index)
+			end
+			Part.Size=Sizes.First
+			if Data.Stretch then
+				Effect.Stretch,Effect.Sizes=type(Data.Stretch)=="number" and Data.Stretch or 0.04,Sizes
+			elseif Sizes.Moves then
+				tinsert(Effect.Tracks,{Part,"Size",Sizes})
+			end
+			Proportions=v3_1
+			if IsLive(Color) then
+				Effect.Live,Effect.LiveTarget=Color,ColorTarget
+			else
+				AddTrack(Effect,ColorTarget,"Color","Color",WithEnd(Data,"Color",OwnColor,OwnColor),ToColor,EaseOf(Data,"Color"),Index,Data.LegacyLerp)
+			end
+			if Image then
+				AddTrack(Effect,Image,"EmissiveStrength","Glow",WithEnd(Data,"Glow",10,10),ToNumber,EaseOf(Data,"Glow"),Index)
+				AddTrack(Effect,Image,"EmissiveTint","GlowColor",WithEnd(Data,"GlowColor",WHITE_COLOR3,WHITE_COLOR3),ToColor,EaseOf(Data,"GlowColor"),Index,Data.LegacyLerp)
+			end
+			local Transparency=ReadTrack("Transparency",WithEnd(Data,"Transparency",{0,1},0),ToNumber,EaseOf(Data,"Transparency"),Index)
+			Effect.Transparency=Transparency.First
+			if Transparency.Moves then
+				tinsert(Effect.Tracks,{Part,"Transparency",Transparency})
+			end
+			AddProperties(Effect,Object,Part,Reference,Data,Index)
+			if Data.Light or Data.EndLight then
+				local Light=Object.Light
+				if not Light then
+					Light=new("PointLight")
+					Light.Enabled=false
+					Light.Parent=Part
+					Object.Light=Light
+				end
+				Light.Range=Data.LightRange or 20
+				AddTrack(Effect,Light,"Brightness","Light",WithEnd(Data,"Light",nil,0),ToNumber,EaseOf(Data,"Light"),Index)
+				AddTrack(Effect,Light,"Color","Color",IsLive(Color) and Color.Value or WithEnd(Data,"Color",OwnColor,OwnColor),ToColor,EaseOf(Data,"Color"),Index)
+				Effect.Light=Light
+			end
+			ReadMotion(Effect,Object,Place,Data,Index)
+			if Effect.Stretch then
+				Effect.Look=true
+			end
+			if Data.Trail then
+				local Trail=Object.Trail
+				if not Trail then
+					local T0,T1=new("Attachment"),new("Attachment")
+					Trail=new("Trail")
+					Trail.Enabled,Trail.FaceCamera,Trail.LightEmission=false,true,1
+					Trail.Attachment0,Trail.Attachment1=T0,T1
+					Trail.WidthScale,Trail.Transparency=ns(1,0),ns(0.2,1)
+					T0.Parent,T1.Parent,Trail.Parent=Part,Part,Part
+					Object.Trail,Object.T0,Object.T1=Trail,T0,T1
+				end
+				local Last=Sizes.Moves and Sizes.Lerpers[Sizes.Last](1) or Sizes.First
+				local Wide=Data.TrailWidth or max(math.min(Sizes.First.X,Sizes.First.Y),math.min(Last.X,Last.Y))*0.7
+				Object.T0.Position,Object.T1.Position=v3_010*(Wide/2),v3_010*(-Wide/2)
+				Trail.Lifetime=type(Data.Trail)=="number" and Data.Trail or 0.2
+				Trail.Color=cs(Data.TrailColor and ToColor(Data.TrailColor) or IsLive(Color) and Color.Value or ColorTarget.Color)
+				Effect.Trail=Trail
+			end
+			local Ghosts=Amount(Data.Ghosts,5)
+			if Ghosts>0 then
+				AddExtra(Effect,Effect.Time/(Ghosts+1),function(_,World)
+					local Image=Image and Object.Texture
+					FX:Part(Name,World,Over({
+						Size=Part.Size,Color=(Image or Part).Color,Material=Part.Material,Transparency={1-(1-Part.Transparency)*0.45,1},Ease="Linear",
+						Texture=Image and Data.Texture,Flipbook=Data.Flipbook,Frame=Object.Frame,Glow=Image and Image.EmissiveStrength,GlowColor=Image and Image.EmissiveTint,Time=Data.GhostTime or 0.25,Folder=Data.Folder,Group=Handle
+					},Data.Ghosts,true))
+				end)
+			end
+			return Effect
+		end)
+	end,nil,Wanted~=nil)
+end
+
+FX.Sparks=function(self,At,Data)
+	local New=With({Count=9,Time=NumberRange.new(0.2,0.45),Gravity=70,Color="#ffe6b0",Look=true,Ease="Linear"},Data)
+	local Big=type(New.Size)=="number" and New.Size or 3
+	local Way=New.Direction and vnormalize(New.Direction) or v3_010
+	New.Direction=nil
+	if New.Size==nil or type(New.Size)=="number" then
+		New.Size={v3(0.05,0.05,0.35)*Big,v3(0.01,0.01,0.12)*Big}
+	end
+	if New.Velocity==nil then
+		New.Velocity=function()
+			local Any=v3(NextNumber(rng,-1,1),NextNumber(rng,-1,1),NextNumber(rng,-1,1))
+			return (Way*NextNumber(rng,0.2,1)+Any*0.9)*(Big*NextNumber(rng,5,10))
+		end
+	end
+	return FX:Part("Block",At,New)
+end
+
+do
+	local UpdateDust=function(self,Now)
+		local Object=self.Object
+		if not Object.Shown then
+			Object.Shown=true
+			self.Start=Now
+			Object.Motor.Transform=self.CFrame
+		elseif not self.Out then
+			self.Out=true
+			Object.Puffs:Emit(self.Count)
+		end
+		return Now-self.Start>=self.Time+0.1
+	end
+	FX.Dust=function(self,At,Data)
+		Data=Clean(Data)
+		return Run("Dust",Data,function(Index)
+			local Place=PlaceNow(FindPlace(Option(At,Index))).Position
+			local Floor=GetFloor()(Place+v3_010*3)
+			local Color=Data.Color and ToColor(IsLive(Data.Color) and Data.Color.Value or Data.Color) or Floor and FloorColor(Floor):Lerp(WHITE_COLOR3,0.25) or c3(0.7,0.68,0.64)
+			local Object=SimplePooler:Get("_Dust",PartTemplate,GetFolder(Data))
+			local Puffs=Object.Puffs
+			if not Puffs then
+				Puffs=new("ParticleEmitter")
+				Puffs.Enabled,Puffs.LightInfluence,Puffs.Drag=false,1,4
+				Puffs.Shape,Puffs.ShapeStyle,Puffs.ShapeInOut=enum.ParticleEmitterShape.Cylinder,enum.ParticleEmitterShapeStyle.Surface,enum.ParticleEmitterShapeInOut.Outward
+				Puffs.Rotation,Puffs.RotSpeed,Puffs.SpreadAngle=nr(0,360),nr(-50,50),Vector2.new(12,12)
+				Puffs.Acceleration=v3(0,2,0)
+				Puffs.Parent=Object.Part
+				Object.Puffs=Puffs
+			end
+			local Time,Size,Speed=max(ToNumber(Data.Time or 0.9),0.05),ToNumber(Data.Size or 4),ToNumber(Data.Speed or 12)
+			local Clear=type(Data.Transparency)=="number" and Data.Transparency or 0.45
+			Object.Part.Size=v3((Data.Radius or 2)*2,0.4,(Data.Radius or 2)*2)
+			Puffs.Texture=Data.Texture and `rbxassetid://{ToTexture(Data.Texture)}` or "rbxasset://textures/particles/smoke_main.dds"
+			Puffs.Color,Puffs.Size,Puffs.Transparency=cs(Color),ns(Size*0.4,Size),ns({nsk(0,1),nsk(0.1,Clear),nsk(1,1)})
+			Puffs.Lifetime,Puffs.Speed=nr(Time*0.6,Time),nr(Speed*0.4,Speed)
+			return {Update=UpdateDust,Object=Object,Start=0,Time=Time,Count=max(floor(Data.Count or 14),1),CFrame=cf(Floor and v3(Place.X,Floor.Position.Y+0.3,Place.Z) or Place)}
+		end,1)
+	end
+end
+
+local DefaultBeam=new("Beam")
+MainMaid:GiveTask(DefaultBeam)
+do
+	local HalfOf=function(Sequence,Half)
+		local Keys=Sequence.Keypoints
+		if #Keys==2 and Keys[1].Value==Keys[2].Value then
+			return Sequence
+		end
+		local Colors=typeof(Sequence)=="ColorSequence"
+		local From,New=(Half-1)*0.5,{}
+		local Key=function(Time)
+			local A,B,P=KeysAround(Keys,From+Time*0.5)
+			return Colors and csk(Time,A.Value:Lerp(B.Value,P)) or nsk(Time,mlerp(A.Value,B.Value,P))
+		end
+		New[1]=Key(0)
+		for _,Each in next,Keys do
+			local Time=(Each.Time-From)*2
+			if Time>0 and Time<1 then
+				New[#New+1]=Key(Time)
+			end
+		end
+		New[#New+1]=Key(1)
+		return Colors and cs(New) or ns(New)
+	end
+	local BeamOf=function(Object,Name,A0,A1)
+		local Beam=Object.Beams[Name]
+		if not Beam then
+			Beam=new("Beam")
+			Beam.Name,Beam.Enabled=Name,false
+			Beam.Attachment0,Beam.Attachment1=A0,A1
+			Beam.Parent=Object.Part
+			Object.Beams[Name]=Beam
+		end
+		return Beam
+	end
+	FX.Slash=function(self,At,Data)
+		Data=Clean(Data)
+		return Run("Slash",Data,function(Index,Handle)
+			local Place=FindPlace(Option(At,Index))
+			local Object=SimplePooler:Get("_Slash",PartTemplate,GetFolder(Data))
+			if not Object.Beams then
+				local A0,A1,Middle=new("Attachment"),new("Attachment"),new("Attachment")
+				A0.Name,A1.Name,Middle.Name="A0","A1","Middle"
+				Middle.CFrame=angles(0,1.5707963267948966,0)
+				A0.Parent,A1.Parent,Middle.Parent=Object.Part,Object.Part,Object.Part
+				Object.A0,Object.A1,Object.Middle,Object.Beams=A0,A1,Middle,{}
+			end
+			return Using(Object,function()
+				local Effect=NewEffect(Object,Data,0.25)
+				local Properties,Ends=Data.Properties or {},Data.EndProperties or {}
+				local Texture=ToTexture(Data.Texture)
+				local Taper=Data.Taper
+				if Taper==nil then
+					Taper=not Texture
+				end
+				Effect.Taper=Taper
+				local Beams={}
+				local White=Data.Core
+				if White==nil then
+					White=not Texture
+				end
+				for _,Core in next,White and {false,true} or {false} do
+					local Name=Core and "Core" or "Edge"
+					if Taper then
+						tinsert(Beams,{BeamOf(Object,Name.."1",Object.A0,Object.Middle),1,Core})
+						tinsert(Beams,{BeamOf(Object,Name.."2",Object.Middle,Object.A1),2,Core})
+					else
+						tinsert(Beams,{BeamOf(Object,Name,Object.A0,Object.A1),nil,Core})
+					end
+				end
+				Effect.Beams,Object.Beam=Beams,Beams[1][1]
+				local Touched=Object.Touched
+				if Touched then
+					Object.Touched=nil
+					for _,Beam in next,Object.Beams do
+						for Name in next,Touched do
+							Beam[Name]=DefaultBeam[Name]
+						end
+					end
+				end
+				local Color=IsLive(Data.Color) and Data.Color.Value or WithEnd(Data,"Color",WHITE_COLOR3,WHITE_COLOR3)
+				local Width,Clear=WithEnd(Data,"Width",1,1),WithEnd(Data,"Transparency",{0,1},0)
+				if IsLive(Data.Color) then
+					Effect.Live=Data.Color
+				end
+				for _,Each in next,Beams do
+					local Beam,Half,Core=Each[1],Each[2],Each[3]
+					local Set=function(Property,Name,Value,Convert)
+						if Properties[Property]==nil and Ends[Property]==nil then
+							AddTrack(Effect,Beam,Property,Name,Value,Convert,EaseOf(Data,Name),Index)
+						end
+					end
+					AddProperties(Effect,Object,Beam,DefaultBeam,Data,Index)
+					Set("Color",Core and "Core" or "Color",Core and (White~=true and White or WHITE_COLOR3) or Color,Half and function(Value)
+						return HalfOf(ToColors(Value),Half)
+					end or ToColors)
+					Set("Transparency","Transparency",Clear,Half and function(Value)
+						return HalfOf(ToNumbers(Value),Half)
+					end or ToNumbers)
+					local Part=Core and (Data.CoreWidth or 0.35) or 1
+					local Wide=Part==1 and ToNumber or function(Value)
+						return ToNumber(Value)*Part
+					end
+					Set("Width0","Width",Half==1 and 0 or Width,Wide)
+					Set("Width1","Width",Half==2 and 0 or Width,Wide)
+					Set("LightEmission","Glow",WithEnd(Data,"Glow",1,1),ToNumber)
+					Set("Brightness","Brightness",Data.Brightness or 1,ToNumber)
+					Set("Segments","Segments",Half and 12 or 20,ToNumber)
+					Set("ZOffset","Core",Core and 0.1 or 0,ToNumber)
+					Set("Texture","Texture",Texture and `rbxassetid://{Texture}` or "",ToAny)
+				end
+				local Curve=WithEnd(Data,"Curve",nil,2)
+				Effect.Length=ReadTrack("Size",WithEnd(Data,"Size",{3,6},3),ToNumber,EaseOf(Data,"Size",Slower),Index)
+				Effect.Curve=Curve and ReadTrack("Curve",Curve,ToNumber,EaseOf(Data,"Curve",EaseOf(Data,"Size",Slower)),Index)
+				ReadMotion(Effect,Object,Place,Data,Index)
+
+				local Ghosts,Sparks=Amount(Data.Ghosts,3),Amount(Data.Sparks,30)
+				local Tint=ReadTrack("Color",Color,ToColors,EaseOf(Data,"Color"),Index)
+				local Widths=ReadTrack("Width",Width,ToNumber,EaseOf(Data,"Width"),Index)
+				local ColorNow=function(Time)
+					return Effect.Live and cs(Effect.Live.Value) or TrackNow(Tint,Time)
+				end
+				if Ghosts>0 then
+					AddExtra(Effect,Effect.Time/(Ghosts+1),function(_,World,Time)
+						FX:Slash(World,Over({
+							Size=Effect.Reach,Curve=Effect.Bow,Width=TrackNow(Widths,Time)*0.85,Color=ColorNow(Time),Transparency={0.55+0.4*Time,1},Core=false,Taper=Taper,
+							Texture=Texture,Glow=Data.Glow,Properties=Data.Properties,Time=Data.GhostTime or 0.2,Folder=Data.Folder,Group=Handle
+						},Data.Ghosts,true))
+					end)
+				end
+				if Sparks>0 then
+					AddExtra(Effect,1/Sparks,function(_,World,Time)
+						local T=NextNumber(rng,0.15,0.85)
+						local Spot=v3(3*T*(1-T)*Effect.Bow,0,Effect.Reach*((1-T)^3+3*T*(1-T)^2-3*T^2*(1-T)-T^3))
+						FX:Sparks(World*Spot,Over({Count=1,Size=clamp(Effect.Reach*0.4,1,5),Color=ColorNow(Time).Keypoints[1].Value:Lerp(WHITE_COLOR3,0.5),Direction=World.RightVector,Folder=Data.Folder,Group=Handle},Data.Sparks,true))
+					end)
+				end
+				if Data.Dust then
+					AddExtra(Effect,0.06,function(_,World)
+						local Floor=GetFloor()(World.Position+v3_010,v3_010*-9)
+						if Floor then
+							FX:Dust(Floor.Position,Over({Radius=Effect.Reach*0.35,Count=4,Size=type(Data.Dust)=="number" and Data.Dust or 3,Speed=6,Time=0.6,Folder=Data.Folder,Group=Handle},Data.Dust))
+						end
+					end)
+				end
+				return Effect
+			end)
+		end)
+	end
+end
+
+--// Bolts
+local GetObjects=function(Amount,Name,Template,Data)
+	local Objects,Folder={},GetFolder(Data)
+	for i=1,Amount do
+		Objects[i]=SimplePooler:Get(Name,Template,Folder)
+	end
+	return Objects
+end
+do
+	local CORE,HALO="_LightningBolt","_CylinderBolt"
+	local xInverse=cf(-0,-0,0,0,0,1,0,1,0,-1,-0,-0)
+	local Kick=function(Bend)
+		return (mrandom()<0.5 and -1 or 1)*NextNumber(rng,0.3,1)*Bend
+	end
+	local Bends
+	Bends=function(Points,Low,High,Bend,Side,Up)
+		local Middle=(Low+High)//2
+		if Middle==Low then return end
+		local From=Points[Low]
+		Points[Middle]=From+(Points[High]-From)*((Middle-Low)/(High-Low))+Side*Kick(Bend)+Up*Kick(Bend)
+		Bends(Points,Low,Middle,Bend*0.7,Side,Up)
+		Bends(Points,Middle,High,Bend*0.7,Side,Up)
+	end
+	local Across=function(Direction)
+		local Side=vnormalize(vcross(Direction,abs(Direction.Y)>0.99 and v3(1,0,0) or v3_010))
+		return Side,vcross(Direction,Side)
+	end
+	local Strand=function(self,First,Count,Start,End,Bend,At0,At1,Thick0,Thick1)
+		local Points={[0]=Start,[Count]=End}
+		Bends(Points,0,Count,Bend,Across(vnormalize(End-Start)))
+		for i=1,Count do
+			local From,To,Index=Points[i-1],Points[i],First+i
+			local Way=To-From
+			local Length,Middle=vmagnitude(Way),From+Way/2
+			self.CFrames[Index]=Length>1e-4 and cfl(Middle,To) or cf(Middle)
+			self.Lengths[Index],self.At[Index],self.Thick[Index]=Length,math.min(mlerp(At0,At1,(i-1)/Count),1),mlerp(Thick0,Thick1,(i-1)/max(Count-1,1))
+		end
+		return Points
+	end
+	local Shape=function(self)
+		local Start,End=PlaceNow(self.From).Position,PlaceNow(self.To).Position
+		local Whole=End-Start
+		local Long=vmagnitude(Whole)
+		if Long<1e-3 then return end
+		local Main,Twig=self.Main,self.Twig
+		local Points=Strand(self,0,Main,Start,End,self.Bend,0,1,1,0.8)
+		local Direction=Whole/Long
+		local Side,Up=Across(Direction)
+		for i=1,self.Branches do
+			local Knot=clamp(floor(Main*(0.12+0.68*(i-1+mrandom())/self.Branches)+0.5),1,max(Main-1,1))
+			local Along,Angle=Knot/Main,mrandom()*6.283185307179586
+			local Lean=NextNumber(rng,0.45,1)
+			local Way=vnormalize(Direction+(Side*cos(Angle)+Up*sin(Angle))*Lean)
+			local Reach=Long*NextNumber(rng,0.16,0.34)*(1-Along*0.4)
+			Strand(self,Main+(i-1)*Twig,Twig,Points[Knot],Points[Knot]+Way*Reach,self.Bend*0.5,Along,Along+Reach/Long,0.6,0.15)
+		end
+	end
+	local Hide=function(Object)
+		if Object.Shown then
+			Object.Shown=false
+			Object.Part.Transparency=1
+		end
+	end
+	local UpdateBolt=function(self,Now)
+		local New=not self.Shown
+		if New then
+			self.Shown=true
+			self.Start=Now
+		end
+		local Passed=Now-self.Start
+		if Passed>=self.Strike+self.Time then
+			return true
+		elseif self.Still and not New then
+			return
+		end
+		local Head=self.Strike>0 and Passed/self.Strike or 1
+		if Head>=1 and self.Impact then
+			local Impact=self.Impact
+			self.Impact=nil
+			Impact(PlaceNow(self.To).Position)
+		end
+		local Time=clamp((Passed-self.Strike)/self.Time,0,1)
+		local Light,Flicker=1,self.Flicker
+		if Flicker>0 then
+			local Phase=Time*(Flicker+1)
+			if floor(Phase)~=self.Phase then
+				self.Phase=floor(Phase)
+				Shape(self)
+				New=true
+			end
+			Light=1-0.5*(Phase%1)
+		end
+		local Width,Seen=max(TrackNow(self.Width,Time),0)*(0.7+0.3*Light),clamp(1-TrackNow(self.Transparency,Time),0,1)*(0.4+0.6*Light)
+		local Color,Core=TrackNow(self.Color,Time),TrackNow(self.Core,Time)
+		local Tints=self.Color.Moves or self.Core.Moves
+		local Branch=self.Glow and (New or Tints) and Core:Lerp(Color,0.55) or Core
+		local Objects,CFrames,Lengths,At,Thick,Main,Total=self.Objects,self.CFrames,self.Lengths,self.At,self.Thick,self.Main,self.Total
+		local Glow=self.Glow
+		for i=1,Total do
+			local Object,Halo=Objects[i],Glow and i<=Main and Objects[Total+i]
+			if At[i]<=Head then
+				local Fresh,Part,Wide,Length=New or not Object.Shown,Object.Part,Width*Thick[i],Lengths[i]
+				if Fresh then
+					Object.Shown=true
+					Object.Motor.Transform=CFrames[i]
+				end
+				if Fresh or Tints then
+					Part.Color=i<=Main and Core or Branch
+				end
+				Part.Size=v3(Wide,Wide,Length+Wide*0.6)
+				Part.Transparency=1-Seen
+				if Halo then
+					Part,Wide=Halo.Part,Wide*Glow
+					if Fresh then
+						Halo.Shown=true
+						Halo.Motor.Transform=CFrames[i]*xInverse
+					end
+					if Fresh or Tints then
+						Part.Color=Color
+					end
+					Part.Size=v3(Length,Wide,Wide)
+					Part.Transparency=1-Seen*0.32
+				end
+			else
+				Hide(Object)
+				if Halo then
+					Hide(Halo)
+				end
+			end
+		end
+	end
+	FX.Bolt=function(self,From,To,Data)
+		Data=Clean(Data)
+		return Run("Bolt",Data,function(Index)
+			local Start,End=FindPlace(Option(From,Index)),FindPlace(Option(To,Index))
+			local Whole=PlaceNow(End).Position-PlaceNow(Start).Position
+			local Long=vmagnitude(Whole)
+			if Long<1e-3 then return end
+			local Time=max(ToNumber(Data.Time or 0.35),0.001)
+			local Wide=clamp(Long*0.0075,0.1,0.6)
+			local Glow=Data.Glow~=false and (type(Data.Glow)=="number" and max(Data.Glow,1) or 3) or nil
+			local Tone=WithEnd(Data,"Color",Glow and c3(0.35,0.65,1) or WHITE_COLOR3,WHITE_COLOR3)
+			local Flicker=Data.Flicker==false and 0 or type(Data.Flicker)=="number" and Data.Flicker or 2
+			local Strike=Data.Strike and (type(Data.Strike)=="number" and Data.Strike or clamp(Long/500,0.04,0.12)) or 0
+			local Main=max(floor(Data.Segments or clamp(Long/2.2,6,26)),1)
+			local Branches=Data.Branches==false and 0 or max(floor(type(Data.Branches)=="number" and Data.Branches or clamp(Long/10+0.5,1,4)),0)
+			local Twig=math.min(max(floor(Main/4),2),4)
+			local Effect={
+				Update=UpdateBolt,Start=0,Time=Time,Strike=Strike,Flicker=floor(Flicker),Phase=0,From=Start,To=End,Glow=Glow,
+				Bend=ToNumber(Option(Data.Bend,Index) or clamp(Long*0.068,0.25,6)),Main=Main,Branches=Branches,Twig=Twig,Total=Main+Branches*Twig,
+				Width=ReadTrack("Width",WithEnd(Data,"Width",{Wide,Wide*0.35},Wide),ToNumber,EaseOf(Data,"Width"),Index),
+				Transparency=ReadTrack("Transparency",WithEnd(Data,"Transparency",{{0,0},{0.45,0},{1,1}},0),ToNumber,EaseOf(Data,"Transparency"),Index),
+				Color=ReadTrack("Color",Tone,ToColor,EaseOf(Data,"Color"),Index),
+				CFrames={},Lengths={},At={},Thick={}
+			}
+			Effect.Core=(Data.Core or Glow) and ReadTrack("Core",Data.Core or WHITE_COLOR3,ToColor,EaseOf(Data,"Core"),Index) or ReadTrack("Color",Tone,ToColor,EaseOf(Data,"Color"),Index)
+			Effect.Still=Strike==0 and Effect.Flicker<=0 and not (Effect.Width.Moves or Effect.Transparency.Moves or Effect.Color.Moves or Effect.Core.Moves)
+			Shape(Effect)
+			if Data.Impact then
+				local Big=clamp(Long*0.12,1.5,9)*(type(Data.Impact)=="number" and Data.Impact or 1)
+				local Tint,Back=Effect.Color.First,-Whole/Long
+				Effect.Impact=function(Place)
+					FX:Part("Ball",Place,{Time=0.2,Size={Big*0.3,Big},Color=Tint,Transparency={0.6,1},Ease="Quad Out",Light={8,0},LightRange=Big*5,Folder=Data.Folder})
+					FX:Part("Ball",Place,{Time=0.12,Size={Big*0.35,Big*0.1},Transparency={0,0.6},Folder=Data.Folder})
+					FX:Sparks(Place,{Size=Big,Color=Tint:Lerp(WHITE_COLOR3,0.5),Direction=Back,Folder=Data.Folder})
+				end
+			end
+			local Folder,Objects=GetFolder(Data),{}
+			for i=1,Effect.Total do
+				Objects[i]=SimplePooler:Get(CORE,PartTemplate,Folder)
+			end
+			for i=1,Glow and Main or 0 do
+				Objects[Effect.Total+i]=SimplePooler:Get(HALO,CylinderTemplate,Folder)
+			end
+			Effect.Objects=Objects
+			return Effect
+		end)
+	end
+end
+
+--Imported ts from https://devforum.roblox.com/t/effect-v11-lightning-beams-seamless-smooth-and-procedurally-animated-with-beam-like-properties/843534
+do
+	local NoiseBetween=function(x,y,z,min,max)
+		return min+(max-min)*(noise(x,y,z)+0.5)
+	end
+	local xInverse=cf(-0,-0,0,0,0,1,0,1,0,-1,-0,-0)
+	local offsetAngle=6.123233995736766e-17
+	local BoltShapes={}
+	local GetBoltShape=function(Count)
+		local Shape=BoltShapes[Count]
+		if not Shape then
+			Shape={}
+			for i=1,Count do
+				local t=i/Count
+				Shape[i]={(1-t)^3,3*t*(1-t)^2,3*(1-t)*t^2,t^3,exp(-5000*(t-0.5)^10)}
+			end
+			BoltShapes[Count]=Shape
+		end
+		return Shape
+	end
+	local GRADIENT,TWIG=48,4
+	local Hide=function(Object)
+		if Object.Shown then
+			Object.Shown=false
+			Object.Part.Transparency=1
+		end
+	end
+	local UpdateLightning=function(self,Now)
+		if not self.Shown then
+			self.Shown=true
+			self.Start=Now
+		end
+		local Passed,Round=Now-self.Start,self.Round
+		if self.Handle.Finishing and not self.Last then
+			self.Last=true
+			self.Rounds=math.min(self.Rounds,floor(Passed/Round)+1)
+		end
+		if Passed>=Round*self.Rounds then
+			return true
+		end
+		local Pulse=Passed%Round
+		local From,To=self.From,self.To
+		local P0,P3=PlaceNow(From).Position,PlaceNow(To).Position
+		local P1,P2=P0,P3
+		if self.CurveSize0~=0 or self.CurveSize1~=0 then
+			P1+=(From.Attachment and From.Attachment.WorldAxis or v3_010)*self.CurveSize0
+			P2-=(To.Attachment and To.Attachment.WorldAxis or -v3_010)*self.CurveSize1
+		end
+		local Objects,Shape,Gradient,Glow=self.Objects,self.Shape,self.Gradient,self.Glow
+		local Count=self.Main
+		local Points,Lights=self.Points,self.Lights
+		local Seed,Frequency,MinRadius,MaxRadius,MinThick,MaxThick=self.Seed,self.Frequency,self.MinRadius,self.MaxRadius,self.MinThick,self.MaxThick
+		local Thick,MinOpacity,MaxOpacity=self.Thickness,self.MinOpacity,self.MaxOpacity
+		local PulseSpeed,PulseLength,FadeLength=self.PulseSpeed,self.PulseLength,self.FadeLength
+		local Contract,ContractLength,Steady=self.Contract,Count*FadeLength,self.Steady
+		local Input0=-self.AnimationSpeed*Passed-0.2+Seed*4
+		local Input20=-self.AnimationSpeed*0.005*Passed+Seed*4
+		local PrevPoint,Bezier0=P0,P0
+		for i=1,Count do
+			local Object,Weight,Halo=Objects[i],Shape[i],Glow and Objects[Count+i]
+			local Part=Object.Part
+			local Percent=i/Count
+			local Bezier1=P0*Weight[1]+P1*Weight[2]+P2*Weight[3]+P3*Weight[4]
+			local input,input2=Input0+Frequency*10*Percent,Input20+Frequency*5*Percent
+			local NextPoint=Bezier1
+			if i<Count and vmagnitude(Bezier1-Bezier0)>1e-4 then
+				local noise0=NoiseBetween(5*input,1.5,input2,0,0.6283185004)+NoiseBetween(0.5*input,1.5,0.1*input2,0,5.6548665046)
+				local noise1=NoiseBetween(3.4,input2,input,MinRadius,MaxRadius)*Weight[5]
+				NextPoint=(cfl(Bezier0,Bezier1)*angles(0,0,noise0)*angles(acos(clamp(NoiseBetween(input2,input,2.7,offsetAngle,1),-1,1)),0,0)*cf(0,0,-noise1)).Position
+			end
+			local Opacity=Steady and MaxOpacity or clamp(PulseLength/(2*FadeLength)-abs((Percent-Pulse*PulseSpeed+0.5*PulseLength)/FadeLength),MinOpacity,MaxOpacity)
+			local Thickness=Thick*NoiseBetween(2.3,input2,input,MinThick,MaxThick)*Opacity
+			Opacity=Thickness>0 and Opacity or 0
+			local Way=NextPoint-PrevPoint
+			local Length=vmagnitude(Way)
+			local Middle
+			if Length>1e-4 then
+				if Opacity>Contract then
+					Middle=0.5
+				elseif Opacity>Contract-1/ContractLength then
+					local Interp=(1-(Opacity-(Contract-1/ContractLength))*ContractLength)*(Percent<Pulse*PulseSpeed-0.5*PulseLength and 1 or -1)
+					Middle=max(0,Interp)+0.5*(1-abs(Interp))
+					Length*=1-abs(Interp)
+				end
+			end
+			if Middle then
+				local Position=PrevPoint+Way*Middle
+				Part.Size=v3(Length,Thickness,Thickness)
+				Part.Transparency=1-Opacity
+				local CFrame=cfl(Position,Position+Way)*xInverse
+				Object.Motor.Transform=CFrame
+				Object.Shown=true
+				local Color=Gradient and Gradient[floor((Seed+Percent-Passed*self.ColorOffsetSpeed)%1*GRADIENT)+1]
+				if Halo then
+					local Outer=Halo.Part
+					Outer.Size=v3(Length,Thickness*Glow,Thickness*Glow)
+					Outer.Transparency=1-Opacity*0.32
+					Halo.Motor.Transform=CFrame
+					Halo.Shown=true
+					if Color then
+						Outer.Color=Color
+					end
+				elseif Color then
+					Part.Color=Color
+				end
+			else
+				Hide(Object)
+				if Halo then
+					Hide(Halo)
+				end
+			end
+			Points[i],Lights[i]=NextPoint,Middle and Opacity or 0
+			PrevPoint,Bezier0=NextPoint,Bezier1
+		end
+
+		local Whole=P3-P0
+		local Long=vmagnitude(Whole)
+		if self.Branches>0 and Long>1e-3 then
+			local Direction=Whole/Long
+			local Side=vnormalize(vcross(Direction,abs(Direction.Y)>0.99 and v3(1,0,0) or v3_010))
+			local Up=vcross(Direction,Side)
+			local First=Count*(Glow and 2 or 1)
+			for i=1,self.Branches do
+				local Twig=self.Twigs[i]
+				if not Twig or Now>=Twig.Until then
+					local Angle=mrandom()*6.283185307179586
+					Twig={Until=Now+NextNumber(rng,0.06,0.18),Knot=mrandom(max(floor(Count*0.1),1),max(floor(Count*0.85),1)),Bends={},
+						Way=vnormalize(Direction+(Side*cos(Angle)+Up*sin(Angle))*NextNumber(rng,0.5,1.1))*(Long*NextNumber(rng,0.1,0.24)/TWIG)}
+					for k=1,TWIG do
+						Twig.Bends[k]=v3(NextNumber(rng,-1,1),NextNumber(rng,-1,1),NextNumber(rng,-1,1))*(vmagnitude(Twig.Way)*0.4)
+					end
+					self.Twigs[i]=Twig
+				end
+				local Spot,Opacity=Points[Twig.Knot],Lights[Twig.Knot]
+				for k=1,TWIG do
+					local Object,Next=Objects[First+(i-1)*TWIG+k],Spot+Twig.Way+Twig.Bends[k]
+					if Opacity>0.05 then
+						local Way,Wide=Next-Spot,Thick*(0.55-0.42*(k-1)/(TWIG-1))
+						Object.Part.Size=v3(vmagnitude(Way),Wide,Wide)
+						Object.Part.Transparency=1-Opacity*0.9
+						Object.Motor.Transform=cfl(Spot+Way/2,Next)*xInverse
+						Object.Shown=true
+					else
+						Hide(Object)
+					end
+					Spot=Next
+				end
+			end
+		end
+		if self.Sparks>0 and Now>=self.NextSpark then
+			self.NextSpark=Now+1/self.Sparks
+			local Back=mrandom()<0.5
+			FX:Sparks(Back and P0 or P3,Over({Count=1,Size=clamp(Long*0.08,1,4),Color=self.SparkColor,Direction=Long>1e-3 and (Back and Whole or -Whole) or nil,Folder=self.Folder,Group=self.Handle},self.SparkLook,true))
+		end
+	end
+	FX.Lightning=function(self,From,To,Data)
+		Data=Clean(Data)
+		return Run("Lightning",Data,function(Index)
+			local Start,End=FindPlace(Option(From,Index)),FindPlace(Option(To,Index))
+			local Glow=Data.Glow~=false and (type(Data.Glow)=="number" and max(Data.Glow,1) or 3) or nil
+			local Color=Option(Data.Color,Index) or (Glow and c3(0.35,0.65,1) or WHITE_COLOR3)
+			if IsLive(Color) then
+				Color=Color.Value
+			end
+			local Gradient
+			if type(Color)=="table" then
+				local Keys={}
+				for i,Each in next,Color do
+					Keys[i]=csk((i-1)/max(#Color-1,1),ToColor(Each))
+				end
+				Color=#Keys>1 and cs(Keys) or Keys[1].Value
+			end
+			if typeof(Color)=="ColorSequence" then
+				local Keys=Color.Keypoints
+				Gradient={}
+				for i=1,GRADIENT do
+					local A,B,P=KeysAround(Keys,(i-1)/(GRADIENT-1))
+					Gradient[i]=Color3LerpFunction(A.Value,B.Value,P)
+				end
+			else
+				Color=ToColor(Color)
+			end
+			local Count=max(floor(Data.Segments or 30),1)
+			local Block=Data.Shape=="Block"
+			local Time,PulseLength=max(ToNumber(Data.Time or 1.5),0.01),Data.PulseLength or 2
+			local Curve=Data.Curve or 0
+			local Curve0,Curve1=type(Curve)=="table" and Curve[1] or Curve,type(Curve)=="table" and Curve[2] or Curve
+			local Branches=Data.Branches==false and 0 or max(floor(type(Data.Branches)=="number" and Data.Branches or 3),0)
+			local Pool,Template=Block and "_LightningBolt" or "_CylinderBolt",Block and PartTemplate or CylinderTemplate
+			local Objects=GetObjects(Count*(Glow and 2 or 1)+Branches*TWIG,Pool,Template,Data)
+			local Tint=Gradient and Gradient[1] or Color
+			local Core=Data.Core and ToColor(Data.Core) or Glow and WHITE_COLOR3 or Tint
+			for i=1,#Objects do
+				Objects[i].Part.Color=i<=Count and Core or (Glow and i<=Count*2) and Tint or Core:Lerp(Tint,0.55)
+			end
+			return {
+				Update=UpdateLightning,Objects=Objects,Main=Count,Glow=Glow,Branches=Branches,Twigs={},Points={},Lights={},Sparks=Amount(Data.Sparks,16),SparkLook=Data.Sparks,NextSpark=0,SparkColor=Tint:Lerp(WHITE_COLOR3,0.5),Folder=Data.Folder,
+				Shape=GetBoltShape(Count),Start=0,Round=Time,Rounds=Data.Repeat==true and huge or max(tonumber(Data.Repeat) or 1,1),
+				From=Start,To=End,Gradient=Gradient,Seed=Data.Seed or mrandom()*100,CurveSize0=Curve0,CurveSize1=Curve1,Steady=Data.Steady,
+				MinRadius=Data.MinRadius or 0,MaxRadius=Data.Bend or Data.MaxRadius or 2.4,Frequency=Data.Frequency or 1,AnimationSpeed=Data.Speed or 7,Thickness=Data.Width or (Glow and 0.45 or 1),
+				MinThick=Data.MinThickness or 0.2,MaxThick=Data.MaxThickness or 1,MinOpacity=1-(Data.MaxTransparency or 1),MaxOpacity=1-(Data.Transparency or Data.MinTransparency or 0),
+				PulseSpeed=(PulseLength+1)/Time,PulseLength=PulseLength,FadeLength=max(Data.FadeLength or 0.2,1e-3),Contract=1-(Data.ContractFrom or 0.5),ColorOffsetSpeed=Data.ColorSpeed or 3
+			}
+		end)
+	end
+end
+
+--// Rocks
+do
+	local ROCK_FADE=0.6
+	local SameMaterial={[enum.Material.Concrete]=true,[enum.Material.Air]=true,[enum.Material.Wood]=true,[enum.Material.Neon]=true,[enum.Material.WoodPlanks]=true}
+	local Rising=TweenFunctions.Back.Out
+	local UpdateRocks=function(self,Now)
+		local Objects=self.Objects
+		local CFrames,Under,Waits,Rise=self.CFrames,self.Under,self.Waits,self.Rise
+		if not self.Shown then
+			self.Shown=true
+			self.Start=Now
+			for i=1,#Objects do
+				local Object=Objects[i]
+				Object.Motor.Transform=Rise>0 and Under[i] or CFrames[i]
+				Object.Part.CanCollide=self.Collision
+				Object.Solid=self.Collision
+				Show(Object,self.Transparencies[i])
+			end
+			return
+		end
+		local Elapsed=Now-self.Start
+		if not self.Up then
+			local Done=true
+			for i=1,Rise>0 and #Objects or 0 do
+				local Alpha=clamp((Elapsed-Waits[i])/Rise,0,1)
+				Done=Done and Alpha>=1
+				if Alpha>0 then
+					Objects[i].Motor.Transform=Under[i]:Lerp(CFrames[i],Rising(Alpha))
+				end
+			end
+			self.Up=Done
+		end
+		Elapsed-=self.DespawnTime
+		if Elapsed<0 then
+			return
+		elseif Elapsed>=ROCK_FADE then
+			return true
+		end
+		local Alpha=Elapsed/ROCK_FADE
+		if self.Sink then
+			Alpha=TweenFunctions.Quad.In(Alpha)
+			for i=1,#Objects do
+				Objects[i].Motor.Transform=CFrames[i]:Lerp(Under[i],Alpha)
+			end
+			return
+		end
+		Alpha=TweenFunctions.Quad.InOut(Alpha)
+		local Sizes,Ends=self.Sizes,self.Ends
+		for i=1,#Objects do
+			Objects[i].Part.Size=Sizes[i]*(1-Alpha)
+			Objects[i].Motor.Transform=CFrames[i]:Lerp(Ends[i],Alpha)
+		end
+	end
+	FX.Rocks=function(self,At,Data)
+		Data=Clean(Data)
+		return Run("Rocks",Data,function(_,Handle)
+			local pos=FindPlace(At).CFrame.Position
+			local size=ToSize(Option(Data.Size or 2))
+			local Radius,Rings=Data.Radius or 12,Data.Rings or 2
+			local Radii=Data.Radii
+			if not Radii then
+				Radii={}
+				for i=1,Rings do
+					Radii[i]=Radius*(Rings>1 and 0.65+0.35*(i-1)/(Rings-1) or 1)
+				end
+			end
+			local Floor=GetFloor(Data.Ignore,Data.Params)
+			local Direction=Data.Direction or v3_010*-40
+			local Style=Data.Style=="Ice" and {c3(0.686275,0.866667,1),c3(0.8,0.87,1),enum.Material.Glass}
+				or Data.Style=="Snow" and {c3(0.686275,0.866667,1),c3(0.929412,0.917647,0.917647),enum.Material.Ice}
+			local Own=Data.Color and ToColor(Data.Color)
+
+			local Rise,Wave=Data.Rise==false and 0 or type(Data.Rise)=="number" and Data.Rise or 0.16,type(Data.Wave)=="number" and Data.Wave or Data.Wave==false and 0 or 0.12
+			local Objects,Sizes,CFrames,Ends,Transparencies,Folder={},{},{},{},{},GetFolder(Data)
+			local Under,Waits,Seen={},{},nil
+			local Wait,Down=0,v3_0
+			local Rock=function(Size,CFrame,End,Color,Material,Reflectance,Transparency)
+				local Object=SimplePooler:Get("_Rock",RockTemplate,Folder)
+				local Part=Object.Part
+				Part.Size,Part.Color,Part.Material,Part.Reflectance=Size,Color,Material,Reflectance
+				local Index=#Objects+1
+				Objects[Index],Sizes[Index],CFrames[Index],Ends[Index],Transparencies[Index]=Object,Size,CFrame,End,Transparency
+				Under[Index],Waits[Index]=CFrame-Down,Wait
+			end
+
+			local PerRing=max(floor(Data.Count or 16),1)
+			local angle=0.5235987755982988
+			for Ring,Distance in next,Radii do
+				for _=1,PerRing do
+					local result=Floor(pos+v3(cos(angle)*Distance,10,-sin(angle)*Distance),Direction)
+					angle+=6.283185307179586/PerRing
+					if result then
+						local material,instance,position=result.Material,result.Instance,result.Position
+						local Color,Reflectance,Transparency=Own or FloorColor(result),instance.Reflectance,instance.Transparency
+						Seen=Seen or {Color,material}
+						Wait=Wave*(Ring-1)/max(#Radii-1,1)+mrandom()*Wave*0.35
+
+						local partsize=v3(size.X*1.3,size.Y*0.7,size.Z*1.3)*NextNumber(rng,1,1.5)
+						Down=result.Normal*(vmagnitude(partsize)*0.5)
+						local topsize=v3(partsize.X*1.01,partsize.Y*0.25,partsize.Z*1.01)
+						local from=position-v3_010*(size.Y*0.4)
+						local partcfr=(vmagnitude(pos-from)>1e-3 and cfl(from,pos) or cf(from))*cfl(v3_0,result.Normal)*angles(0,0,1.5707961522619713)
+							*angles(NextNumber(rng,-1,-0.3),NextNumber(rng,-0.15,0.15),NextNumber(rng,-0.15,0.15))
+						local partend=partcfr*angles(NextNumber(rng,-0.5,0.5),NextNumber(rng,-0.5,0.5),NextNumber(rng,-0.5,0.5))
+						local topcfr=partcfr*cf(0,partsize.Y/2-topsize.Y/2.1,0)
+						if Style then
+							Rock(partsize,partcfr,partend,Style[1],Style[3],0.2,Transparency)
+							Rock(topsize,topcfr,partend,Style[2],Style[3],0.2,Transparency)
+						else
+							Rock(partsize,partcfr,partend,c3(0.427451,0.431373,0.423529),SameMaterial[material] and material or enum.Material.Concrete,Reflectance,Transparency)
+							Rock(topsize,topcfr,partend,Color,material,Reflectance,Transparency)
+						end
+					end
+				end
+			end
+			if #Objects==0 then return end
+			local Far=Radii[#Radii]
+			if Data.Dust then
+				FX:Dust(pos,Over({Radius=Far*0.6,Count=20,Size=type(Data.Dust)=="number" and Data.Dust or size.Y*2.6,Speed=Far*1.6,Color=Seen[1]:Lerp(WHITE_COLOR3,0.25),Folder=Data.Folder,Group=Handle},Data.Dust))
+			end
+			local Chunks=Amount(Data.Chunks,10)
+			if Chunks>0 then
+				FX:Part("Block",function()
+					local Angle=mrandom()*6.283185307179586
+					return pos+v3(cos(Angle),0,sin(Angle))*(Far*NextNumber(rng,0.3,0.9))
+				end,Over({
+					Count=Chunks,Time=NumberRange.new(0.9,1.5),Color=Seen[1],Material=Seen[2],Transparency={{0,0},{0.75,0},{1,1}},Bounce=0.4,Gravity=110,Folder=Data.Folder,Group=Handle,
+					Size=function()
+						return v3(NextNumber(rng,0.6,1),NextNumber(rng,0.5,0.9),NextNumber(rng,0.6,1))*(size.Y*NextNumber(rng,0.18,0.4))
+					end,
+					Velocity=function()
+						return v3(NextNumber(rng,-1,1)*Far*0.9,NextNumber(rng,25,48),NextNumber(rng,-1,1)*Far*0.9)
+					end,
+					Spin=function()
+						return v3(NextNumber(rng,-700,700),NextNumber(rng,-700,700),0)
+					end
+				},Data.Chunks,true))
+			end
+			return {Update=UpdateRocks,Under=Under,Waits=Waits,Rise=Rise,Sink=Data.Sink~=false,Objects=Objects,Sizes=Sizes,CFrames=CFrames,Ends=Ends,Transparencies=Transparencies,Start=0,DespawnTime=Data.Time or 4,Collision=Data.Solid==true}
+		end,1)
+	end
+
+end
+
+--[==[
+	Everything else you call
+]==]
+FX.Tween=function(self,Object,Goal,Data,Ease)
+	Data=type(Data)=="table" and Data or {Time=Data,Ease=Ease}
+	local Tween=Boat:Create(Object,{
+		Goal=Goal,Time=Data.Time or 0.5,EasingStyle=ReadEase(Data.Ease) or Slower,DelayTime=Data.Delay,
+		RepeatCount=Data.Repeat==true and -1 or (tonumber(Data.Repeat) or 1)-1,Reverses=Data.Reverse
+	})
+	if Tween then
+		if Data.Done then
+			Tween.Completed:Connect(Data.Done)
+		end
+		Tween:Play()
+	end
+	return Tween
+end
+
+FX.Value=function(self,Start)
+	local Class=({string="StringValue",boolean="BoolValue",BrickColor="BrickColorValue",CFrame="CFrameValue",Color3="Color3Value",number="NumberValue",Vector3="Vector3Value",Font="FontValue"})[typeof(Start)] or "ObjectValue"
+	local Value=CreateValue(Class)
+	Value.Value=Start
+	return Value
+end
+
+FX.Set=function(self,New)
+	for Name,Value in next,New do
+		Settings[Name]=Value
+	end
+end
+
+FX.Load=function(self,What)
+	if typeof(What)~="Instance" then
+		local Id=ToTexture(What) or error("FX:Load needs an asset id or a folder",2)
+		What=game:GetObjects(`rbxassetid://{Id}`)[1]
+	end
+	tclear(References)
+	for _,v in next,GetChildren(What) do
+		Loaded[v.Name]=v
+		MainMaid:GiveTask(v)
+	end
+	return What
+end
+FX.Preload=function(self,...)
+	for _,Id in next,{...} do
+		local Book=type(Id)=="table" and ReadFlipbook(Id[1],{Id[2],Id[3],Id[4]})
+		spawn(Book and LoadFrames or LoadImage,Book or ToTexture(Id))
+	end
+end
+
+FX.Add=function(self,Name,What)
+	if type(What)=="string" then
+		local Chunk,Error=loadstring(readfile(What))
+		What=assert(Chunk,Error)()
+	end
+	if type(What)~="function" and not (type(What)=="table" and What.Emit and What.Start and What.Play) then
+		error("FX:Add needs a function(At),or what VFX Creator's Export as Luau gives (v135 or newer)",2)
+	end
+	Added[Name]=What
+	return What
+end
+local PlayAdded=function(Method,Name,At,Track)
+	if Destroyed or not Settings.Active then return end
+	local What=Added[Name]
+	if not What then
+		return WarnOnce(`Nothing called "{Name}" (FX:Add first)`)
+	elseif type(What)=="function" then
+		return What(At,Track)
+	end
+	for i=#Running,1,-1 do
+		if Running[i].Destroyed then
+			tremove(Running,i)
+		end
+	end
+	local Effect=What[Method](At,Track)
+	Running[#Running+1]=Effect
+	return Effect
+end
+FX.Play=function(self,Name,At,Track)
+	return PlayAdded(Track and "Play" or "Emit",Name,At,Track)
+end
+FX.Loop=function(self,Name,At)
+	return PlayAdded("Start",Name,At)
+end
+
+local FireUpto=function(self,Time)
+	local Event=self.Events[self.Next]
+	while Event and Event[1]<=Time do
+		self.Next+=1
+		spawn(Event[2],Event[1])
+		Event=self.Events[self.Next]
+	end
+end
+local UpdateBinding=function(self)
+	local Track=self.Track
+	if not Track.IsPlaying then
+		if self.Last then
+			FireUpto(self,self.Last+0.1)
+			self.Last=nil
+		end
+		return
+	end
+	local Time=Track.TimePosition
+	if not self.Last then
+		self.Next=1
+		while self.Events[self.Next] and self.Events[self.Next][1]<Time-0.1 do
+			self.Next+=1
+		end
+	elseif Time<self.Last then
+		FireUpto(self,math.huge)
+		self.Next=1
+	end
+	self.Last=Time
+	FireUpto(self,Time)
+end
+FX.Animate=function(self,Track,Events,At)
+	local Binding={Track=Track,Events={},Next=1,Links={}}
+	for Key,Action in next,Events do
+		if type(Action)=="string" then
+			local Name=Action
+			Action=function()
+				PlayAdded("Emit",Name,At)
+			end
+		end
+		if type(Key)=="number" then
+			tinsert(Binding.Events,{Key,Action})
+		else
+			tinsert(Binding.Links,Track:GetMarkerReachedSignal(Key):Connect(Action))
+		end
+	end
+	tsort(Binding.Events,ByFirst)
+	Binding.Stop=function()
+		for _,Link in next,Binding.Links do
+			Link:Disconnect()
+		end
+		tclear(Binding.Links)
+		for i=#Bindings,1,-1 do
+			if Bindings[i]==Binding then
+				tremove(Bindings,i)
+			end
+		end
+	end
+	Binding.Disconnect,Binding.Destroy=Binding.Stop,Binding.Stop
+	Bindings[#Bindings+1]=Binding
+	return Binding
+end
+
+local ClearAll=function(Remove)
+	for i=#Queue,1,-1 do
+		LetGo(Queue[i][2])
+		Queue[i]=nil
+	end
+	for i=#Actives,1,-1 do
+		local Effect=Actives[i]
+		Actives[i]=nil
+		for _,Object in next,Effect.Objects or {Effect.Object} do
+			if Remove then
+				Destroy(Object.Part)
+			else
+				SimplePooler:Send(Object)
+			end
+		end
+		LetGo(Effect.Handle)
+	end
+	VisualCount=0
+	for _,Effect in next,Running do
+		if not Effect.Destroyed then
+			pcall(Effect.Destroy,Effect)
+		end
+	end
+	tclear(Running)
+end
+FX.Clear=function(self)
+	ClearAll(false)
+end
+FX.Destroy=function(self)
+	if Destroyed then
+		return warn("Already destroyed")
+	end
+	Destroyed=true
+	MainMaid:DoCleaning()
+	for i=#Bindings,1,-1 do
+		Bindings[i].Stop()
+	end
+	ClearAll(true)
+	for _,Image in next,EditableImages do
+		if Image then
+			Image:Destroy()
+		end
+	end
+	SimplePooler:DestroyAll()
+	if OwnFolder then
+		Destroy(OwnFolder)
+	end
+	tclear(Loaded)
+	tclear(References)
+	tclear(EditableImages)
+end
+
+--// I do the thing
+MainMaid:GiveTask(Connect(PreSimulation,function()
+	local Now=osclock()
+	for i=#Bindings,1,-1 do
+		local Binding=Bindings[i]
+		if Binding then
+			UpdateBinding(Binding)
+		end
+	end
+	for i=#Queue,1,-1 do
+		local Item=Queue[i]
+		if Item and (Now>=Item[1] or Item[2].Stopped) then
+			local Last=#Queue
+			Queue[i]=Queue[Last]
+			Queue[Last]=nil
+			spawn(Begin,Item[2],Item[3],Item[4],Item[5])
+		end
+	end
+	for i=#Actives,1,-1 do
+		local Effect=Actives[i]
+		if not Effect then continue end
+		local Finished=Effect.Handle.Stopped
+		if not Finished then
+			local Success,Result=pcall(Effect.Update,Effect,Now)
+			Finished=Result
+			if not Success then
+				WarnOnce("Effect error: "..tostring(Result))
+				Finished=true
+			end
+		end
+		if Finished then
+			local Last=#Actives
+			Actives[i]=Actives[Last]
+			Actives[Last]=nil
+			VisualCount-=1
+			if Effect.Object then
+				SimplePooler:Send(Effect.Object)
+			else
+				local Objects=Effect.Objects
+				for Index=1,#Objects do
+					SimplePooler:Send(Objects[Index])
+				end
+			end
+			LetGo(Effect.Handle)
+		end
+	end
+end))
+
+FX.Test=function(self)
+	local Character=game:GetService("Players").LocalPlayer.Character
+	FX:Load(119194953205290)
+	return FX:Part("MeshTexture/Tornado",function()
+		return Character.HumanoidRootPart.CFrame+v3_010*-3
+	end,{
+		Count=600,Every=1/60,Time=0.1,Ease="Linear",
+		Turn=NumberRange.new(0,360),Spin=NumberRange.new(-1500,1500),
+		Size=function()
+			return {v3(30,0,30),v3(80,50,80)*NextNumber(rng,1,2)}
+		end,
+		Move={cf_0,cf(0,37,0)},
+		Texture=73599635411123,
+		GlowColor={"#ff0000","#0000ff"}
+	})
+end
+
+--[==[
+	Aliases (old stuffs)
+]==]
+do
+	local IsOld=function(At,Data)
+		return type(At)=="table" and Data==nil
+	end
+	local Named=function(Name,At,Data)
+		if type(Name)=="string" then
+			return Name,At,Data
+		end
+		return "Ball",Name,At
+	end
+	local Rest=function(New,Data,Kind,Used)
+		for Name,Value in next,Data do
+			local Real=Aliases[Name] or Name
+			if New[Real]==nil and Options[Kind][Real] and not sfind(Used," "..Name.." ",1,true) then
+				New[Real]=Value
+			end
+		end
+		return New
+	end
+	local Keys=function(Value,Default)
+		if type(Value)~="table" then
+			return Value==nil and Default or Value
+		end
+		if type(Value[1])~="table" then
+			return Value
+		end
+		local New={}
+		for i,Key in next,Value do
+			New[i]={Key[1],Key[2],Key[3] and (type(Key[3])=="string" and not TweenFunctions[Key[3]] and ReadEase(Key[3]) or GetEase(Key[3],Key[4]))}
+		end
+		return New
+	end
+
+	local Largest
+	Largest=function(Value)
+		local Type=typeof(Value)
+		if Type=="table" then
+			local Most=0
+			for _,Each in next,Value do
+				Most=max(Most,Largest(type(Each)=="table" and Each[2] or Each))
+			end
+			return Most
+		end
+		return Type=="Vector3" and max(Value.X,Value.Y,Value.Z) or Type=="NumberRange" and Value.Max or tonumber(Value) or 0
+	end
+	local FirstColor=function(Value)
+		if type(Value)=="table" and not IsLive(Value) then
+			Value=type(Value[1])=="table" and Value[1][2] or Value[1]
+		end
+		return typeof(Value)=="ColorSequence" and Value.Keypoints[1].Value or type(Value)~="function" and Value or nil
+	end
+	local Waves=function(Name,At,Data)
+		local Echo,Burst,Every=Data.Echo,Data.Burst,Data.EchoDelay or 0.07
+		Data=tclone(Data)
+		Data.Echo,Data.Burst,Data.EchoDelay=nil,nil,nil
+		local Main=FX:Part(Name,At,Data)
+		for i=1,Amount(Echo,1) do
+			local New=tclone(Data)
+			New.Group,New.Done=Main,nil
+			New.Delay,New.Times=(Data.Delay or 0)+Every*i,(Data.Times or 1)*0.72^i
+			if New.Transparency==nil and New.EndTransparency==nil then
+				New.Transparency={math.min(0.25+0.2*i,0.9),1}
+			end
+			FX:Part(Name,At,Over(New,Echo,true))
+		end
+		if Burst then
+			local Big=tonumber(Burst)
+			if not Big then
+				Big=max(Largest(Data.Size),Largest(Data.EndSize))
+				if Big==0 then
+					local Found,Reference=pcall(FindReference,Name)
+					Big=(Found and Largest(Reference.Size) or 4)*max(Largest(Data.Scale),1)
+				end
+				Big=clamp(Big*0.3,1,20)
+			end
+			local Color=FirstColor(Data.Color)
+			FX:Part("Ball",At,Over({
+				Time=0.18,Size={Big*0.5,Big},Transparency={0.1,1},Ease="Quad Out",Light={5,0},LightRange=clamp(Big*4,8,60),Color=Color and not IsLive(Color) and {WHITE_COLOR3,Color} or Color or WHITE_COLOR3,
+				Offset=Data.Offset,Follow=Data.Follow,Count=Data.Count,Every=Data.Every,Delay=Data.Delay,Folder=Data.Folder,Group=Main
+			},Burst))
+		end
+		return Main
+	end
+	FX.WackyEffect=function(self,Name,At,Data)
+		Name,At,Data=Named(Name,At,Data)
+		if not IsOld(At,Data) then
+			Data=With({Time=0.4,Echo=1,Burst=true},Data)
+			if Data.Size==nil and Data.EndSize==nil and Data.Scale==nil then
+				Data.Scale={0.1,3}
+			end
+			return Waves(Name,At,Data)
+		end
+		Data=At
+		local TextureData=Data.TextureData or {}
+		return Waves(Name,Data.CFrame or cf_0,Rest({
+			Echo=Data.Echo or 0,Burst=Data.Burst,EchoDelay=Data.EchoDelay,
+			Time=Data.Alpha or Data.Time or 0.2,Material=Data.Material or "Neon",Reflectance=Data.Reflectance or 0,Ease=Data.Ease or "Linear",
+			Size=Data.Size or v3_0,Color=Data.ColorUpdater or Data.Color or BLACK_COLOR3,Transparency=Data.Transparency or 0,
+			Texture=TextureData.TextureId,Glow=TextureData.EmissiveStrength,EndGlow=TextureData.EndEmissiveStrength,GlowColor=TextureData.EmissiveTint,EndGlowColor=TextureData.EndEmissiveTint
+		},Data,"Part"," Alpha CFrame TextureData ColorUpdater "))
+	end
+
+	local Goals={Size="EndSize",Color="EndColor",Transparency="EndTransparency",EmissiveStrength="EndGlow",EmissiveTint="EndGlowColor",Glow="EndGlow",GlowColor="EndGlowColor",CFrame="To",Position="To",To="To",Move="Move",Scale="Scale"}
+	local SetGoals=function(New,Goal)
+		for Name,Value in next,Goal do
+			local Option=Goals[Name]
+			if Name=="Move" then
+				Value={cf_0,Value}
+			elseif Name=="Scale" then
+				Value={New.Scale or 1,Value}
+			end
+			if Option then
+				New[Option]=Value
+			else
+				New.EndProperties=New.EndProperties or {}
+				New.EndProperties[Name]=Value
+			end
+		end
+	end
+	FX.TweenEffect=function(self,Name,At,Data)
+		Name,At,Data=Named(Name,At,Data)
+		if not IsOld(At,Data) then
+			local New=With({Time=0.5,Transparency=0},Data)
+			SetGoals(New,New.Goal or {Size=type(New.Size)=="number" and New.Size*4 or nil,Scale=New.Size==nil and 3 or nil,Transparency=1})
+			New.Goal=nil
+			return FX:Part(Name,At,New)
+		end
+		Data=At
+		local TextureData=Data.TextureData or {}
+		local Start=Data.CFrame or cf_0
+		local New=Rest({
+			Time=Data.TweenTime or Data.Time or 0.2,Material=Data.Material or "Neon",Reflectance=Data.Reflectance or 0,Ease={},
+			Size=Data.Size or v3_0,Color=Data.ColorUpdater or Data.Color or BLACK_COLOR3,Transparency=Data.Transparency or 0,
+			Texture=TextureData.TextureId,Glow=TextureData.EmissiveStrength or 10,GlowColor=TextureData.EmissiveTint or WHITE_COLOR3
+		},Data,"Part"," TweenTime CFrame TextureData ColorUpdater ")
+		local From={EmissiveStrength="Glow",EmissiveTint="GlowColor",CFrame="To"}
+		for _,Tween in next,{Data.Tween or {},Data.AltTween or {}} do
+			local Ease=GetEase(Tween.EasingStyle,Tween.EasingDirection or Tween.DirectionStyle,"Linear")
+			local Properties=Tween.Properties or {}
+			if Data.ColorUpdater and Properties.Color then
+				Properties=tclone(Properties)
+				Properties.Color=nil
+			end
+			for Each in next,Properties do
+				New.Ease[From[Each] or Each]=Ease
+			end
+			SetGoals(New,Properties)
+		end
+		return FX:Part(Name,Start,New)
+	end
+
+	FX.NewEffect=function(self,Name,At,Data)
+		Name,At,Data=Named(Name,At,Data)
+		if not IsOld(At,Data) then
+			local Data2=Clean(Data)
+			local Flies=Data2.Velocity or Data2.To or Data2.Move or Data2.Gravity or Data2.Acceleration
+			return FX:Part(Name,At,With({
+				Count=12,Time=NumberRange.new(0.4,0.8),Scale=Data2.Size==nil and Data2.EndSize==nil and {0.25,0} or nil,Turn=function()
+					return v3(NextNumber(rng,0,360),NextNumber(rng,0,360),0)
+				end,
+				Velocity=not Flies and function()
+					local Way=v3(NextNumber(rng,-1,1),NextNumber(rng,-0.4,1),NextNumber(rng,-1,1))
+					return Way*(NextNumber(rng,12,25)/max(vmagnitude(Way),0.05))
+				end or nil,
+				Drag=not Flies and 2 or nil,Stretch=true
+			},Data2))
+		end
+		Data=At
+		local RotSpeed=Data.RotSpeed and ToVector(Data.RotSpeed)
+		return FX:Part(Name,Data.LockedToPart or Data.At or cf_0,Rest({
+			Time=Data.Lifetime or Data.Time or 0.5,Follow=Data.LockedToPart~=nil or Data.Follow,Material=Data.Material or "Neon",Reflectance=Data.Reflectance or 0,Ease=Data.Ease or "Linear",
+			Size=Keys(Data.Size,v3_0),Move=Keys(Data.CFrame),Transparency=Keys(Data.Transparency,{0,1}),Color=Data.ColorUpdater or Keys(Data.Color,BLACK_COLOR3),
+			Velocity=Data.Velocity,Wobble=Data.NoiseSpeed and Data.NoiseStrength or Data.Wobble,Spin=RotSpeed and RotSpeed*57.29577951308232 or Data.Spin,Pivot=Data.Offset or Data.Pivot
+		},Data,"Part"," Lifetime LockedToPart CFrame Offset RotSpeed ColorUpdater NoiseStrength "))
+	end
+
+	local Within=function(From,To,Info,Whole,Ease)
+		local New,Moment={{0,From}},0
+		local Time,Delay=max(Info.Time or Whole,0.01),Info.DelayTime or 0
+		local Rounds=Info.RepeatCount==-1 and huge or (Info.RepeatCount or 0)+1
+		local Back=function(Alpha)
+			return 1-Ease(1-Alpha)
+		end
+		local Go=function(Before,After,Way)
+			if Moment+Delay>0 then
+				tinsert(New,{(Moment+Delay)/Whole,Before})
+			end
+			Moment+=Delay+Time
+			tinsert(New,{Moment/Whole,After,Way})
+		end
+		local Round=0
+		while Round<Rounds and Moment<Whole and #New<100 do
+			Round+=1
+			Go(From,To,Ease)
+			if Info.Reverses then
+				Go(To,From,Back)
+			end
+		end
+		if Moment<Whole then
+			tinsert(New,{1,New[#New][2]})
+		end
+		return New
+	end
+	FX.SimpleBolt=function(self,Start,End,Offset,Segments,WidthStart,WidthEnd,Transparency0,Transparency1,Colors,EndColors,Duration,TweenInfo)
+		if type(Offset)=="table" or (Offset==nil and Segments==nil and WidthStart==nil and Colors==nil and Duration==nil) then
+			return FX:Bolt(Start,End,Offset)
+		end
+		Duration=Duration or 0.25
+		TweenInfo=TweenInfo or {EasingStyle="Cubic",EasingDirection="Out"}
+		Colors=type(Colors)=="table" and Colors or {Colors or BLACK_COLOR3}
+		EndColors=type(EndColors)=="table" and EndColors or {EndColors or Colors[1]}
+		local Ease=GetEase(TweenInfo.EasingStyle,TweenInfo.EasingDirection)
+		return FX:Bolt(Start or v3_0,End or v3_0,{
+			Glow=false,Branches=0,Flicker=0,Bend=Offset or 1,Segments=Segments or 4,Time=Duration,Width=Within(WidthStart or 1,WidthEnd or 0,TweenInfo,Duration,Ease),
+			Transparency=Within(Transparency0 or 0,Transparency1 or 0,TweenInfo,Duration,Ease),Color=Within(Colors[mrandom(1,#Colors)],EndColors[mrandom(1,#EndColors)],TweenInfo,Duration,Ease)
+		})
+	end
+
+	FX.ProceduralBolt=function(self,From,To,Data)
+		Data=tclone(Clean(Data))
+		if Data.CurveSize0 or Data.CurveSize1 then
+			Data.Curve={Data.CurveSize0 or 0,Data.CurveSize1 or 0}
+			Data.CurveSize0,Data.CurveSize1=nil,nil
+		end
+		if Data.PulseSpeed then
+			Data.Time=Data.Time or ((Data.PulseLength or 2)+1)/Data.PulseSpeed
+			Data.PulseSpeed=nil
+		end
+		return FX:Lightning(From,To,Data)
+	end
+
+	FX.RockDebris=function(self,At,Direction,Distance,Params,Data)
+		if type(Direction)=="table" then
+			return FX:Rocks(At,Direction)
+		elseif Direction==nil and Distance==nil and Params==nil and Data==nil then
+			return FX:Rocks(At)
+		end
+		Distance=Distance or 20
+		local New=tclone(Clean(Data))
+		New.Radii,New.Params,New.Direction=New.Radii or {Distance/2+Distance/10,Distance/2+Distance/2.7},Params,Direction or -v3_010*Distance
+		New.Count,New.Rise,New.Sink=New.Count or 20,New.Rise or 0,New.Sink or false
+		return FX:Rocks(At,New)
+	end
+
+	local OldBeam=function(Data)
+		local Length=Data.Length or 1
+		local EndLength,Curve=Data.EndLength or Length*2,Data.Curve or 2
+		local Properties={}
+		for _,Name in next,{"Color","Transparency","Width0","Width1","LightEmission","Brightness","Segments","Texture"} do
+			Properties[Name]=DefaultBeam[Name]
+		end
+		for Name,Value in next,Data.Properties or {} do
+			Properties[Name]=Value
+		end
+		local Eases={To=GetEase(Data.Style,Data.Direction,"Linear")}
+		Eases.Size,Eases.Curve=Eases.To,Eases.To
+		for Name in next,Data.EndProperties or {} do
+			Eases[Name]=GetEase(Data.EndStyle,Data.EndDirection,"Linear")
+		end
+		return FX:Slash(Data.CFrame or cf_0,Rest({
+			Time=Data.Lifetime or Data.Time,Ease=Eases,Size={Length,EndLength},Curve=not Data.AutoCurve and {Curve,Data.EndCurve or Curve*2} or nil,Properties=Properties,
+			Core=Data.Core or false,Taper=Data.Taper or false
+		},Data,"Slash"," Lifetime CFrame Curve EndCurve "))
+	end
+	FX.BeamSlash=function(self,At,Data)
+		if IsOld(At,Data) then
+			return OldBeam(At)
+		end
+		return FX:Slash(At,With({Spin=500,Size={4,6},Ghosts=3,Color="#7ab8ff",Width={1.3,0.7}},Data))
+	end
+	FX.BeamWave=function(self,At,Data)
+		if IsOld(At,Data) then
+			return OldBeam(At)
+		end
+		return FX:Slash(At,With({Velocity=60,Turn=90,Time=0.6,Size={3,7},Ghosts=5,Color="#7ab8ff",Width={1.6,1}},Data))
+	end
+
+	FX.SetSetting=function(self,Name,Value)
+		Settings[({Container="Folder",EffectLimit="Limit"})[Name] or Name]=Value
+	end
+	FX.AddToList,FX.AddVFX,FX.EmitVFX,FX.PlayVFX,FX.StartVFX,FX.BindAnimation=FX.Load,FX.Add,FX.Play,FX.Play,FX.Loop,FX.Animate
+end
+
+FX.Maid=Maid
+FX.TweenFunctions=TweenFunctions
+FX.Boat=Boat
+FX.CreateValue=CreateValue
+FX.QuadraticBezier=QuadraticBezier
+FX.Lerps=LerpTypes
+FX.EffectService=FX
+
+return FX
