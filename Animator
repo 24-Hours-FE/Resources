@@ -1,0 +1,3814 @@
+--!strict
+--!optimize 2
+--!native
+
+--[=[
+	Universal KeyframeSequence Animator
+	A custom animator that emulates Roblox animator but better
+
+	Written by Epicatos :1
+]=]
+
+--// Types
+export type Signal<T...> = {
+	Connect: (self: Signal<T...>, callback: (T...) -> ()) -> Connection,
+	Once: (self: Signal<T...>, callback: (T...) -> ()) -> Connection,
+	Wait: (self: Signal<T...>) -> T...,
+	Fire: (self: Signal<T...>, T...) -> (),
+	DisconnectAll: (self: Signal<T...>) -> (),
+	Destroy: (self: Signal<T...>) -> (),
+}
+export type Connection = {
+	Connected: boolean,
+	Disconnect: (self: Connection) -> (),
+}
+
+export type PoseData = {any}
+export type MarkerData = {Name: string, Value: string}
+export type KeyframeData = {
+	Name: string?,
+	Time: number,
+	Poses: {PoseData},
+	Markers: {MarkerData}?,
+}
+export type CameraKey = {any}
+export type CurvePoint = {number}
+export type AnimationData = {
+	Name: string,
+	Loop: boolean,
+	Priority: number,
+	Length: number,
+	Keyframes: {KeyframeData},
+	Camera: {CameraKey}?,
+	Origin: CFrame?,
+	Curves: {[string]: {CurvePoint}}?,
+	Metadata: {KeyframeCount: number, TotalPoses: number}?,
+}
+
+type Ease = (number) -> number
+type EasingSet = {In: Ease, Out: Ease, InOut: Ease, OutIn: Ease}
+
+type Timeline = {
+	Count: number,
+	Times: {number},
+	CFrames: {CFrame},
+	Eases: {Ease | boolean},
+	FieldsOfView: {number}?,
+}
+type JointInfo = {Name: string, Part0: string, Key: string, Timeline: Timeline}
+type MarkerEntry = {Time: number, Name: string, Value: string}
+type KeyframeEntry = {Time: number, Name: string}
+type Compiled = {
+	Source: {KeyframeData}?,
+	SourceCount: number,
+	SourceCamera: {CameraKey}?,
+
+	Joints: {JointInfo},
+	Root: Timeline?,
+	RootMoves: boolean,
+	Camera: Timeline?,
+	Markers: {MarkerEntry},
+	KeyframeEvents: {KeyframeEntry},
+	KeyframeTimes: {[string]: number},
+}
+
+export type AnimationTrack = {
+	Animator: Animator,
+	Name: string,
+	Length: number,
+	IsPlaying: boolean,
+	Destroyed: boolean,
+	Looped: boolean,
+	Speed: number,
+	TimePosition: number,
+	Weight: number,
+	WeightTarget: number,
+	WeightCurrent: number,
+	FadeTime: number,
+	Priority: any,
+
+	Stopped: Signal<()>,
+	Ended: Signal<()>,
+	DidLoop: Signal<()>,
+	KeyframeReached: Signal<string>,
+
+	RootMoved: Signal<CFrame, CFrame>,
+	CameraMoved: Signal<CFrame, number, CFrame>,
+	BaseCFrame: CFrame?,
+	Origin: CFrame?,
+
+	Play: (self: AnimationTrack, fadeTime: number?, weight: number?, speed: number?) -> (),
+	Stop: (self: AnimationTrack, fadeTime: number?) -> (),
+	AdjustSpeed: (self: AnimationTrack, speed: number?) -> (),
+	AdjustWeight: (self: AnimationTrack, weight: number?, fadeTime: number?) -> (),
+	GetMarkerReachedSignal: (self: AnimationTrack, name: string) -> Signal<string>,
+	GetTimeOfKeyframe: (self: AnimationTrack, keyframeName: string) -> number?,
+	GetTimePosition: (self: AnimationTrack) -> number,
+	SetTimePosition: (self: AnimationTrack, t: number) -> (),
+	GetPoseAt: (self: AnimationTrack, t: number) -> {joints: {[string]: CFrame}, root: CFrame?, camera: CFrame?, fieldOfView: number?},
+	Destroy: (self: AnimationTrack) -> (),
+
+	_step: (self: AnimationTrack, dt: number) -> (),
+	_fireEvents: (self: AnimationTrack, from: number, to: number) -> (),
+	_fadeStart: number,
+	_fadeElapsed: number,
+	_fadeTarget: number,
+	_fadeDuration: number,
+	_stopping: boolean,
+	_sortPriority: number,
+	_joints: {JointInfo},
+	_indices: {number},
+	_motorKeys: {string | false},
+	_motorVersion: number,
+	_shownTime: number,
+	_shownWeight: number,
+	_shownPriority: number,
+	_rootTimeline: Timeline?,
+	_rootIndex: number,
+	_rootMoves: boolean,
+	_cameraTimeline: Timeline?,
+	_cameraIndex: number,
+	_playBase: CFrame?,
+	_fireMotion: (self: AnimationTrack) -> (),
+	_markers: {MarkerEntry},
+	_keyframeEvents: {KeyframeEntry},
+	_keyframeTimes: {[string]: number},
+	_markerReachedSignals: {[string]: Signal<string>},
+}
+
+export type AnimatorConfig = {
+	Rig: Instance?,
+	Joints: {[any]: any}?,
+	RootPart: BasePart?,
+	ApplyRootMotion: boolean?,
+	FarDistance: number?,
+}
+
+export type Animator = {
+	Rig: Instance?,
+	RootPart: BasePart?,
+	RootBaseCFrame: CFrame,
+	FarDistance: number?,
+	Stepped: Signal<number>,
+	AnimationPlayed: Signal<AnimationTrack>,
+
+	LoadAnimation: (self: Animator, animationDataOrName: AnimationData | string) -> AnimationTrack,
+	GetTracks: (self: Animator) -> {AnimationTrack},
+	GetPlayingAnimationTracks: (self: Animator) -> {AnimationTrack},
+	StopAllTracks: (self: Animator, fadeTime: number?) -> (),
+	ResetRootBase: (self: Animator) -> (),
+	Destroy: (self: Animator) -> (),
+
+	_step: (self: Animator, dt: number) -> (),
+	_options: AnimatorConfig,
+	_destroyed: boolean,
+	_applied: boolean,
+	_tracks: {AnimationTrack},
+	_motors: {[string]: any},
+	_motorPart1: {[string]: string},
+	_motorUsesTransform: {[string]: boolean},
+	_motorRestC0: {[string]: CFrame},
+	_motorVersion: number,
+	_fallbackCache: {[string]: string | boolean},
+	_joints: {[Instance]: boolean},
+	_jointTrackers: {[Instance]: () -> ()},
+	_connections: {RBXScriptConnection},
+	_collection: any,
+	_activeScratch: {AnimationTrack},
+	_lastActive: {AnimationTrack},
+	_lastActiveCount: number,
+	_lastVersion: number,
+	_lastPose: {[string]: CFrame},
+	_probeKey: string?,
+	_contested: number,
+	_recheck: boolean,
+	_id: number,
+	_skip: number,
+	_skipRate: number,
+	_jointResultScratch: {[string]: CFrame},
+	_groupPriorityScratch: {[string]: number},
+	_groupCFrameScratch: {[string]: CFrame},
+	_groupWeightScratch: {[string]: number},
+	_lastClock: number,
+	_preanimationConnection: RBXScriptConnection?,
+}
+
+--// Globals
+const setmetatable = setmetatable
+const tostring = tostring
+const assert = assert
+const Enum = Enum
+const type = type
+const typeof = typeof
+const osclock = os.clock
+const task_spawn = task.spawn
+const coroutine_create = coroutine.create
+const coroutine_resume = coroutine.resume
+const coroutine_running = coroutine.running
+const coroutine_yield = coroutine.yield
+const coroutine_status = coroutine.status
+const table_insert = table.insert
+const table_remove = table.remove
+const table_clear = table.clear
+const table_create = table.create
+const table_clone = table.clone
+const table_sort = table.sort
+const math_clamp = math.clamp
+const math_ceil = math.ceil
+const math_sin = math.sin
+const math_cos = math.cos
+const math_sqrt = math.sqrt
+const math_exp = math.exp
+const math_abs = math.abs
+const math_round = math.round
+const math_max = math.max
+const math_min = math.min
+const math_atan2 = math.atan2
+const math_pi = math.pi
+const math_lerp = math.lerp
+const buffer_create = buffer.create
+const buffer_copy = buffer.copy
+const buffer_tostring = buffer.tostring
+const buffer_fromstring = buffer.fromstring
+const buffer_writeu8 = buffer.writeu8
+const buffer_writeu32 = buffer.writeu32
+const buffer_writeu16 = buffer.writeu16
+const buffer_writef32 = buffer.writef32
+const buffer_writef64 = buffer.writef64
+const buffer_writestring = buffer.writestring
+const buffer_readu8 = buffer.readu8
+const buffer_readu32 = buffer.readu32
+const buffer_readu16 = buffer.readu16
+const buffer_readf32 = buffer.readf32
+const buffer_readf64 = buffer.readf64
+const buffer_readstring = buffer.readstring
+
+const vector_magnitude = vector.magnitude
+const CFrame_new = CFrame.new
+const CFrame_identity = CFrame.identity
+const vector_create = vector.create
+const Color3_new = Color3.new
+
+const SerializationService = game:GetService("SerializationService")
+const EncodingService = game:GetService("EncodingService")
+const CollectionService = game:GetService("CollectionService")
+const RunService = game:GetService("RunService")
+const PreAnimation = RunService.PreAnimation
+const IsClient = RunService:IsClient()
+
+const Lerp = CFrame_identity.Lerp
+
+--// Signal
+local threads: {thread} = {}
+
+local reusableThreadCall = function(callback: (...any) -> (), thread: thread, ...: any)
+	callback(...)
+	table_insert(threads, thread)
+end
+local reusableThread = function()
+	while true do
+		reusableThreadCall(coroutine_yield())
+	end
+end
+
+local link = function(signal: any, connection: any)
+	local head = signal.Head
+	connection.Previous = head
+	if head then
+		head.Next = connection
+	else
+		signal.Tail = connection
+	end
+	signal.Head = connection
+end
+
+local unlink = function(connection: any)
+	local signal = connection.Signal
+	local previous = connection.Previous
+	local following = connection.Next
+	if previous then
+		previous.Next = following
+	else
+		signal.Tail = following
+	end
+	if following then
+		following.Previous = previous
+	else
+		signal.Head = previous
+	end
+end
+
+local disconnect = function(connection: any)
+	if not connection.Connected then return end
+
+	connection.Connected = false
+	unlink(connection)
+end
+
+local Signal: any = {}
+Signal.__index = Signal
+
+Signal.Connect = function(signal: any, callback: (...any) -> ())
+	local connection = {
+		Signal = signal,
+		Callback = callback,
+		Connected = true,
+		Disconnect = disconnect
+	}
+	link(signal, connection)
+	return connection
+end
+Signal.Once = function(signal: any, callback: (...any) -> ())
+	local connection: any
+	connection = {
+		Signal = signal,
+		Connected = true,
+		Disconnect = disconnect,
+
+		Callback = function(...)
+			if not connection.Connected then return end
+
+			connection.Connected = false
+			unlink(connection)
+			callback(...)
+		end
+	}
+	link(signal, connection)
+	return connection
+end
+Signal.Wait = function(signal: any)
+	local thread = coroutine_running()
+
+	local connection: any
+	connection = {
+		Signal = signal,
+		Connected = true,
+		Disconnect = disconnect,
+
+		Callback = function(...)
+			if not connection.Connected then return end
+
+			connection.Connected = false
+			unlink(connection)
+
+			if coroutine_status(thread) == "suspended" then
+				task_spawn(thread, ...)
+			end
+		end
+	}
+	link(signal, connection)
+
+	return coroutine_yield()
+end
+
+Signal.Fire = function(signal: any, ...: any)
+	local connection = signal.Tail
+	while connection do
+		if connection.Connected then
+			local length = #threads
+			local thread: thread
+			if length == 0 then
+				thread = coroutine_create(reusableThread)
+				coroutine_resume(thread)
+			else
+				thread = threads[length]
+				threads[length] = nil :: any
+			end
+			task_spawn(thread, connection.Callback, thread, ...)
+		end
+		connection = connection.Next
+	end
+end
+
+local clearConnections = function(signal: any)
+	local connection = signal.Tail
+	while connection do
+		local nextConnection = connection.Next
+		connection.Connected = false
+		connection.Next = nil
+		connection.Previous = nil
+		connection = nextConnection
+	end
+	signal.Tail = nil
+	signal.Head = nil
+end
+
+Signal.DisconnectAll = clearConnections
+Signal.Destroy = function(signal: any)
+	clearConnections(signal)
+	setmetatable(signal, nil)
+end
+
+const CreateSignal = function(): any
+	return setmetatable({}, Signal)
+end
+
+--// Binary Format
+const TYPE_NIL = 0
+const TYPE_FALSE = 1
+const TYPE_TRUE = 2
+const TYPE_NUMBER = 3
+const TYPE_STRING = 4
+const TYPE_TABLE = 5
+const TYPE_VECTOR3 = 6
+const TYPE_CFRAME = 7
+const TYPE_ENUMITEM = 8
+const TYPE_COLOR3 = 9
+const TYPE_CFRAME_SMALL = 10
+const TYPE_CFRAME_TURN = 11
+const TYPE_CFRAME_NONE = 12
+const TYPE_ARRAY = 13
+const TYPE_SMALLINT = 14
+const TYPE_STRING_AGAIN = 15
+
+--// Deserializer
+local Reader: any = {}
+Reader.__index = Reader
+
+const NewReader = function(buf: buffer): any
+	return setmetatable({
+		buf = buf,
+		pos = 0,
+		strings = {}
+	}, Reader)
+end
+
+function Reader.ReadU8(self: any): number
+	const value = buffer_readu8(self.buf, self.pos)
+	self.pos += 1
+	return value
+end
+
+function Reader.ReadU32(self: any): number
+	const value = buffer_readu32(self.buf, self.pos)
+	self.pos += 4
+	return value
+end
+
+function Reader.ReadF32(self: any): number
+	const value = buffer_readf32(self.buf, self.pos)
+	self.pos += 4
+	return value
+end
+
+function Reader.ReadF64(self: any): number
+	const value = buffer_readf64(self.buf, self.pos)
+	self.pos += 8
+	return value
+end
+
+function Reader.ReadString(self: any): string
+	const len = self:ReadU32()
+	const str = buffer_readstring(self.buf, self.pos, len)
+	self.pos += len
+	return str
+end
+
+local DeserializeValue: (R: any) -> any
+
+const DeserializeTable = function(R: any): {[any]: any}
+	const count = R:ReadU32()
+	const tbl: {[any]: any} = {}
+
+	for _ = 1, count do
+		const key = DeserializeValue(R)
+		const value = DeserializeValue(R)
+		if key ~= nil then
+			tbl[key] = value
+		end
+	end
+
+	return tbl
+end
+
+DeserializeValue = function(R: any): any
+	const tag = R:ReadU8()
+
+	if tag == TYPE_NIL then
+		return nil
+	elseif tag == TYPE_FALSE then
+		return false
+	elseif tag == TYPE_TRUE then
+		return true
+	elseif tag == TYPE_NUMBER then
+		return R:ReadF64()
+	elseif tag == TYPE_STRING then
+		const text = R:ReadString()
+		table_insert(R.strings, text)
+		return text
+	elseif tag == TYPE_STRING_AGAIN then
+		const index = buffer_readu16(R.buf, R.pos)
+		R.pos += 2
+		return R.strings[index]
+	elseif tag == TYPE_SMALLINT then
+		return R:ReadU8()
+	elseif tag == TYPE_ARRAY then
+		const count = R:ReadU32()
+		const list: {any} = table_create(count)
+		for index = 1, count do
+			list[index] = DeserializeValue(R)
+		end
+		return list
+	elseif tag == TYPE_CFRAME_SMALL then
+		return CFrame_new(R:ReadF32(), R:ReadF32(), R:ReadF32(), R:ReadF32(), R:ReadF32(), R:ReadF32(), R:ReadF32())
+	elseif tag == TYPE_CFRAME_TURN then
+		return CFrame_new(0, 0, 0, R:ReadF32(), R:ReadF32(), R:ReadF32(), R:ReadF32())
+	elseif tag == TYPE_CFRAME_NONE then
+		return CFrame_identity
+	elseif tag == TYPE_VECTOR3 then
+		const x = R:ReadF64()
+		const y = R:ReadF64()
+		const z = R:ReadF64()
+		return vector_create(x, y, z)
+	elseif tag == TYPE_CFRAME then
+		return CFrame_new(
+			R:ReadF64(), R:ReadF64(), R:ReadF64(),
+			R:ReadF64(), R:ReadF64(), R:ReadF64(),
+			R:ReadF64(), R:ReadF64(), R:ReadF64(),
+			R:ReadF64(), R:ReadF64(), R:ReadF64()
+		)
+	elseif tag == TYPE_ENUMITEM then
+		const enumName = R:ReadString()
+		const itemName = R:ReadString()
+		return (Enum :: any)[enumName][itemName]
+	elseif tag == TYPE_COLOR3 then
+		const r = R:ReadF64()
+		const g = R:ReadF64()
+		const b = R:ReadF64()
+		return Color3_new(r, g, b)
+	elseif tag == TYPE_TABLE then
+		return DeserializeTable(R)
+	else
+		error("DataBuffer: unknown type tag encountered: " .. tostring(tag))
+	end
+end
+
+const Deserialize = function(buf: buffer | string): any
+	local R = NewReader(if type(buf) == "string" then buffer_fromstring(buf) else buf)
+	return DeserializeValue(R)
+end
+
+--// Serializer
+local Writer: any = {}
+Writer.__index = Writer
+
+const NewWriter = function(): any
+	return setmetatable({
+		buf = buffer_create(256),
+		pos = 0,
+		cap = 256,
+		strings = {},
+		stringCount = 0
+	}, Writer)
+end
+
+function Writer.Ensure(self: any, extra: number)
+	const needed = self.pos + extra
+	if needed > self.cap then
+		local cap = self.cap
+		while cap < needed do
+			cap *= 2
+		end
+		const newBuffer = buffer_create(cap)
+		buffer_copy(newBuffer, 0, self.buf, 0, self.pos)
+		self.buf = newBuffer
+		self.cap = cap
+	end
+end
+
+function Writer.WriteU8(self: any, value: number)
+	self:Ensure(1)
+	buffer_writeu8(self.buf, self.pos, value)
+	self.pos += 1
+end
+
+function Writer.WriteU32(self: any, value: number)
+	self:Ensure(4)
+	buffer_writeu32(self.buf, self.pos, value)
+	self.pos += 4
+end
+
+function Writer.WriteF32(self: any, value: number)
+	self:Ensure(4)
+	buffer_writef32(self.buf, self.pos, value)
+	self.pos += 4
+end
+
+function Writer.WriteF64(self: any, value: number)
+	self:Ensure(8)
+	buffer_writef64(self.buf, self.pos, value)
+	self.pos += 8
+end
+
+function Writer.WriteString(self: any, value: string)
+	const len = #value
+	self:WriteU32(len)
+	self:Ensure(len)
+	buffer_writestring(self.buf, self.pos, value)
+	self.pos += len
+end
+
+const ToQuaternion = function(value: CFrame): (number, number, number, number)
+	local _, _, _, r00, r01, r02, r10, r11, r12, r20, r21, r22 = value:GetComponents()
+	local trace = r00 + r11 + r22
+	if trace > 0 then
+		local s = math_sqrt(trace + 1) * 2
+		return (r21 - r12) / s, (r02 - r20) / s, (r10 - r01) / s, s / 4
+	elseif r00 > r11 and r00 > r22 then
+		local s = math_sqrt(1 + r00 - r11 - r22) * 2
+		return s / 4, (r01 + r10) / s, (r02 + r20) / s, (r21 - r12) / s
+	elseif r11 > r22 then
+		local s = math_sqrt(1 + r11 - r00 - r22) * 2
+		return (r01 + r10) / s, s / 4, (r12 + r21) / s, (r02 - r20) / s
+	end
+	local s = math_sqrt(1 + r22 - r00 - r11) * 2
+	return (r02 + r20) / s, (r12 + r21) / s, s / 4, (r10 - r01) / s
+end
+
+const MAX_SERIALIZE_DEPTH = 64
+
+local SerializeValue: (W: any, value: any, depth: number) -> ()
+
+SerializeValue = function(W: any, value: any, depth: number)
+	if value == nil then
+		return W:WriteU8(TYPE_NIL)
+	end
+
+	const valueType = typeof(value)
+	if valueType == "boolean" then
+		W:WriteU8(if value then TYPE_TRUE else TYPE_FALSE)
+	elseif valueType == "number" then
+		if value >= 0 and value <= 255 and value % 1 == 0 then
+			W:WriteU8(TYPE_SMALLINT)
+			W:WriteU8(value)
+		else
+			W:WriteU8(TYPE_NUMBER)
+			W:WriteF64(value)
+		end
+	elseif valueType == "string" then
+		const seen = W.strings[value]
+		if seen then
+			W:WriteU8(TYPE_STRING_AGAIN)
+			W:Ensure(2)
+			buffer_writeu16(W.buf, W.pos, seen)
+			W.pos += 2
+		else
+			W.stringCount += 1
+			if W.stringCount <= 65535 then
+				W.strings[value] = W.stringCount
+			end
+			W:WriteU8(TYPE_STRING)
+			W:WriteString(value)
+		end
+	elseif valueType == "Vector3" then
+		W:WriteU8(TYPE_VECTOR3)
+		W:WriteF64(value.X)
+		W:WriteF64(value.Y)
+		W:WriteF64(value.Z)
+	elseif valueType == "CFrame" then
+		if value == CFrame_identity then
+			W:WriteU8(TYPE_CFRAME_NONE)
+			return
+		end
+		local x, y, z = value.X, value.Y, value.Z
+		if x == 0 and y == 0 and z == 0 then
+			W:WriteU8(TYPE_CFRAME_TURN)
+		else
+			W:WriteU8(TYPE_CFRAME_SMALL)
+			W:WriteF32(x); W:WriteF32(y); W:WriteF32(z)
+		end
+		local qx, qy, qz, qw = ToQuaternion(value)
+		W:WriteF32(qx); W:WriteF32(qy); W:WriteF32(qz); W:WriteF32(qw)
+	elseif valueType == "EnumItem" then
+		W:WriteU8(TYPE_ENUMITEM)
+		W:WriteString(tostring(value.EnumType))
+		W:WriteString(value.Name)
+	elseif valueType == "Color3" then
+		W:WriteU8(TYPE_COLOR3)
+		W:WriteF64(value.R)
+		W:WriteF64(value.G)
+		W:WriteF64(value.B)
+	elseif valueType == "table" then
+		if depth >= MAX_SERIALIZE_DEPTH then
+			error("Serialize: table is nested too deeply (or contains a cycle)")
+		end
+
+		local count = 0
+		for _ in value do
+			count += 1
+		end
+
+		if count > 0 and count == #value then
+			W:WriteU8(TYPE_ARRAY)
+			W:WriteU32(count)
+			for index = 1, count do
+				SerializeValue(W, value[index], depth + 1)
+			end
+			return
+		end
+
+		W:WriteU8(TYPE_TABLE)
+		W:WriteU32(count)
+		for key, item in value do
+			SerializeValue(W, key, depth + 1)
+			SerializeValue(W, item, depth + 1)
+		end
+	else
+		error(`Serialize: unsupported type "{valueType}"`)
+	end
+end
+
+const Serialize = function(value: any): buffer
+	const W = NewWriter()
+	SerializeValue(W, value, 0)
+
+	const result = buffer_create(W.pos)
+	buffer_copy(result, 0, W.buf, 0, W.pos)
+	return result
+end
+
+--// Keyframe Extractor
+const AnimationPriority = Enum.AnimationPriority
+
+const GetPriorityValue = function(priority: any): number
+	if type(priority) == "number" then
+		return priority
+	end
+	if typeof(priority) == "EnumItem" and priority.EnumType == AnimationPriority then
+		return priority.Value
+	end
+	return 0
+end
+
+const GetAncestorKeyframe = function(Instance: Instance): Instance?
+	local Current = Instance.Parent
+	while Current and not Current:IsA("Keyframe") do
+		Current = Current.Parent
+	end
+	return Current
+end
+
+const JointKey = function(Part0Name: string?, Part1Name: string): string
+	return (Part0Name or "") .. ">" .. Part1Name
+end
+
+const SortByTime = function(a: any, b: any): boolean
+	return a.Time < b.Time
+end
+
+const CollectCurveTimes = function(Curve: any, Times: {[number]: boolean}, SampleRate: number, SubdivideLinear: boolean)
+	for _, FloatCurve in {Curve:X(), Curve:Y(), Curve:Z()} do
+		const Keys: {any} = FloatCurve:GetKeys()
+		table_sort(Keys, SortByTime)
+
+		for Index, Key in Keys do
+			Times[Key.Time] = true
+
+			const Next = Keys[Index + 1]
+			if not Next then
+				continue
+			end
+
+			const Span = Next.Time - Key.Time
+			const Mode = Key.Interpolation
+			if Mode == Enum.KeyInterpolationMode.Constant then
+				if Span > 0.002 then
+					Times[Next.Time - 0.001] = true
+				end
+			elseif SampleRate > 0 and (Mode == Enum.KeyInterpolationMode.Cubic or SubdivideLinear) then
+				const Steps = math_ceil(Span * SampleRate)
+				for Step = 1, Steps - 1 do
+					Times[Key.Time + Span * Step / Steps] = true
+				end
+			end
+		end
+	end
+end
+
+const BuildMetadata = function(AnimationData: AnimationData)
+	local TotalPoses = 0
+	for _, Keyframe in AnimationData.Keyframes do
+		TotalPoses += #Keyframe.Poses
+	end
+	AnimationData.Metadata = {
+		KeyframeCount = #AnimationData.Keyframes,
+		TotalPoses = TotalPoses
+	}
+end
+
+const Extract = function(Name: string, Sequence: any, IncludeMetadata: boolean?, CurveSampleRate: number?): AnimationData
+	assert(Sequence, "Attempt to get Animation Data from invalid Animation")
+
+	local AnimationData: AnimationData = {
+		Name = Name,
+		Loop = Sequence.Loop,
+		Priority = GetPriorityValue(Sequence.Priority),
+		Length = 0,
+		Keyframes = {}
+	}
+
+	if Sequence:IsA("KeyframeSequence") then
+		local MaxTime = 0
+		local KeyframeLookup: {[Instance]: KeyframeData} = {}
+		for _, KeyframeInstance in Sequence:QueryDescendants(">Keyframe") do
+			local Time = KeyframeInstance.Time
+			if Time > MaxTime then
+				MaxTime = Time
+			end
+
+			local KeyframeData: KeyframeData = {
+				Name = KeyframeInstance.Name,
+				Time = Time,
+				Poses = {}
+			}
+
+			local Markers = KeyframeInstance:QueryDescendants(">KeyframeMarker")
+			if #Markers > 0 then
+				local MarkerList: {MarkerData} = {}
+				for _, Marker in Markers do
+					table_insert(MarkerList, {Name = Marker.Name, Value = Marker.Value})
+				end
+				KeyframeData.Markers = MarkerList
+			end
+
+			KeyframeLookup[KeyframeInstance] = KeyframeData
+			table_insert(AnimationData.Keyframes, KeyframeData)
+		end
+
+		for _, Pose in Sequence:QueryDescendants("Pose") do
+			local KeyframeInstance = GetAncestorKeyframe(Pose)
+			local KeyframeData = KeyframeInstance and KeyframeLookup[KeyframeInstance]
+			if not KeyframeData then
+				continue
+			end
+
+			local ParentPose = Pose.Parent
+			local Part0Name = ParentPose:IsA("Pose") and ParentPose.Name or nil
+
+			local PoseTable: PoseData = {Part0Name, Pose.Name, Pose.CFrame}
+			local EasingStyle, EasingDirection = Pose.EasingStyle.Name, Pose.EasingDirection.Name
+			if EasingStyle ~= "Linear" then PoseTable[4] = EasingStyle end
+			if EasingDirection ~= "In" then PoseTable[5] = EasingDirection end
+
+			table_insert(KeyframeData.Poses, PoseTable)
+		end
+
+		table_sort(AnimationData.Keyframes, SortByTime)
+
+		AnimationData.Length = MaxTime
+	elseif Sequence:IsA("CurveAnimation") then
+		local SampleRate = CurveSampleRate or 30
+		local MaxTime = 0
+		local KeyframeMap: {[number]: KeyframeData} = {}
+
+		for _, Track in Sequence:QueryDescendants("Folder") do
+			local PositionCurve = Track:FindFirstChildOfClass("Vector3Curve")
+			local RotationCurve = Track:FindFirstChildOfClass("EulerRotationCurve")
+			if not PositionCurve and not RotationCurve then
+				continue
+			end
+
+			local Times: {[number]: boolean} = {}
+			if PositionCurve then
+				CollectCurveTimes(PositionCurve, Times, SampleRate, false)
+			end
+			if RotationCurve then
+				CollectCurveTimes(RotationCurve, Times, SampleRate, true)
+			end
+
+			local ParentTrack = Track.Parent
+			local Part0Name = ParentTrack ~= Sequence and ParentTrack.Name or nil
+			local Part1Name = Track.Name
+
+			for Time in Times do
+				local CFrameValue: CFrame = RotationCurve and RotationCurve:GetRotationAtTime(Time) or CFrame_identity
+				if PositionCurve then
+					local Value = PositionCurve:GetValueAtTime(Time)
+					CFrameValue += vector_create(Value[1] or 0, Value[2] or 0, Value[3] or 0)
+				end
+
+				local Keyframe = KeyframeMap[Time]
+				if not Keyframe then
+					Keyframe = {Time = Time, Poses = {}}
+					KeyframeMap[Time] = Keyframe
+				end
+				table_insert(Keyframe.Poses, {Part0Name, Part1Name, CFrameValue})
+
+				if Time > MaxTime then
+					MaxTime = Time
+				end
+			end
+		end
+
+		local SortedTimes: {number} = {}
+		for Time in KeyframeMap do
+			table_insert(SortedTimes, Time)
+		end
+		table_sort(SortedTimes)
+
+		for _, Time in SortedTimes do
+			table_insert(AnimationData.Keyframes, KeyframeMap[Time])
+		end
+
+		AnimationData.Length = MaxTime
+	end
+
+	if IncludeMetadata then
+		BuildMetadata(AnimationData)
+	end
+
+	return AnimationData
+end
+
+--// Easing Functions
+const Linear: Ease = function(T: number): number
+	return T
+end
+
+const Bezier = function(X1: number, Y1: number, X2: number, Y2: number): Ease
+	if not (X1 and Y1 and X2 and Y2) then
+		error("Need 4 numbers to construct a Bezier curve", 0)
+	end
+
+	if not (0 <= X1 and X1 <= 1 and 0 <= X2 and X2 <= 1) then
+		error("The x values must be within range [0, 1]", 0)
+	end
+
+	if X1 == Y1 and X2 == Y2 then
+		return Linear
+	end
+
+	const A = 1 - 3 * X2 + 3 * X1
+	const B = 3 * X2 - 6 * X1
+	const C = 3 * X1
+	const Ay = 1 - 3 * Y2 + 3 * Y1
+	const By = 3 * Y2 - 6 * Y1
+	const Cy = 3 * Y1
+
+	const Samples: {number} = {}
+	for Index = 0, 10 do
+		const t = Index / 10
+		Samples[Index + 1] = ((A * t + B) * t + C) * t
+	end
+
+	return function(T: number): number
+		if T <= 0 then
+			return 0
+		elseif T >= 1 then
+			return 1
+		end
+
+		local IntervalStart = 0
+		local Sample = 2
+
+		while Sample ~= 11 and Samples[Sample] <= T do
+			IntervalStart += 0.1
+			Sample += 1
+		end
+		Sample -= 1
+
+		local Span = Samples[Sample + 1] - Samples[Sample]
+		local Guess = IntervalStart + (if Span > 0 then (T - Samples[Sample]) / Span else 0) / 10
+		local InitialSlope = (3 * A * Guess + 2 * B) * Guess + C
+
+		if InitialSlope >= 0.001 then
+			for _ = 1, 4 do
+				local Slope = (3 * A * Guess + 2 * B) * Guess + C
+				if Slope == 0 then
+					break
+				end
+				Guess -= (((A * Guess + B) * Guess + C) * Guess - T) / Slope
+			end
+		elseif InitialSlope ~= 0 then
+			local Low, High = IntervalStart, IntervalStart + 0.1
+			local CurrentX
+			local Iteration = 0
+			repeat
+				Guess = Low + (High - Low) / 2
+				CurrentX = ((A * Guess + B) * Guess + C) * Guess - T
+				if CurrentX > 0 then
+					High = Guess
+				else
+					Low = Guess
+				end
+				Iteration += 1
+			until math_abs(CurrentX) <= 0.0000001 or Iteration >= 10
+		end
+
+		return ((Ay * Guess + By) * Guess + Cy) * Guess
+	end
+end
+
+const PI = 3.141592653589793
+const HALF_PI = PI/2
+
+const RevBack: Ease = function(T: number): number
+	T = 1 - T
+	return 1 - (math_sin(T*HALF_PI) + (math_sin(T*PI)*(math_cos(T*PI) + 1)/2))
+end
+
+-- @specs https://material.io/guidelines/motion/duration-easing.html#duration-easing-natural-easing-curves
+const Sharp = Bezier(0.4, 0, 0.6, 1)
+const Standard = Bezier(0.4, 0, 0.2, 1) -- used for moving.
+const Acceleration = Bezier(0.4, 0, 1, 1) -- used for exiting.
+const Deceleration = Bezier(0, 0, 0.2, 1) -- used for entering.
+
+-- @specs https://developer.microsoft.com/en-us/fabric#/styles/web/motion#basic-animations
+const FabricStandard = Bezier(0.8, 0, 0.2, 1) -- used for moving.
+const FabricAccelerate = Bezier(0.9, 0.1, 1, 0.2) -- used for exiting.
+const FabricDecelerate = Bezier(0.1, 0.9, 0.2, 1) -- used for entering.
+
+-- @specs https://docs.microsoft.com/en-us/windows/uwp/design/motion/timing-and-easing
+const UWPAccelerate = Bezier(0.7, 0, 1, 0.5)
+
+const StandardProductive = Bezier(0.2, 0, 0.38, 0.9)
+const StandardExpressive = Bezier(0.4, 0.14, 0.3, 1)
+
+const EntranceProductive = Bezier(0, 0, 0.38, 0.9)
+const EntranceExpressive = Bezier(0, 0, 0.3, 1)
+
+const ExitProductive = Bezier(0.2, 0, 1, 0.9)
+const ExitExpressive = Bezier(0.4, 0.14, 1, 1)
+
+-- @specs https://design.firefox.com/photon/motion/duration-and-easing.html
+const MozillaCurve = Bezier(0.07, 0.95, 0, 1)
+
+const Smooth: Ease = function(T: number): number
+	return T*T*(3 - 2*T)
+end
+
+const Smoother: Ease = function(T: number): number
+	return T*T*T*(T*(6*T - 15) + 10)
+end
+
+const RidiculousWiggle: Ease = function(T: number): number
+	return math_sin(math_sin(T*PI)*HALF_PI)
+end
+
+const Spring: Ease = function(T: number): number
+	return 1 + (-math_exp(-6.9*T)*math_cos(-20.106192982975*T))
+end
+
+const SoftSpring: Ease = function(T: number): number
+	return 1 + (-math_exp(-7.5*T)*math_cos(-10.053096491487*T))
+end
+
+const OutBounce: Ease = function(T: number): number
+	if T < 0.36363636363636 then
+		return 7.5625*T*T
+	elseif T < 0.72727272727273 then
+		return 3 + T*(11*T - 12)*0.6875
+	elseif T < 0.90909090909091 then
+		return 6 + T*(11*T - 18)*0.6875
+	else
+		return 7.875 + T*(11*T - 21)*0.6875
+	end
+end
+
+const InBounce: Ease = function(T: number): number
+	if T > 0.63636363636364 then
+		T -= 1
+		return 1 - T*T*7.5625
+	elseif T > 0.272727272727273 then
+		return (11*T - 7)*(11*T - 3)/-16
+	elseif T > 0.090909090909091 then
+		return (11*(4 - 11*T)*T - 3)/16
+	else
+		return T*(11*T - 1)*-0.6875
+	end
+end
+
+const Same = function(f: Ease): EasingSet
+	return {In = f, Out = f, InOut = f, OutIn = f}
+end
+
+-- TweenService's elastic
+local OutElastic = function(T: number): number
+	if T <= 0 then
+		return 0
+	elseif T >= 1 then
+		return 1
+	end
+	return 1 + 2^(-10*T)*math_sin((T - 0.075)*PI/0.15)
+end
+local InElastic = function(T: number): number
+	return 1 - OutElastic(1 - T)
+end
+
+const TweenFunctions: {[string]: EasingSet} = {
+	Linear = Same(Linear),
+	Smooth = Same(Smooth),
+	Smoother = Same(Smoother),
+	RidiculousWiggle = Same(RidiculousWiggle),
+	RevBack = Same(RevBack),
+	Spring = Same(Spring),
+	SoftSpring = Same(SoftSpring),
+	Sharp = Same(Sharp),
+	Acceleration = Same(Acceleration),
+	Standard = Same(Standard),
+	Deceleration = Same(Deceleration),
+	FabricStandard = Same(FabricStandard),
+	FabricAccelerate = Same(FabricAccelerate),
+	FabricDecelerate = Same(FabricDecelerate),
+	UWPAccelerate = Same(UWPAccelerate),
+	StandardProductive = Same(StandardProductive),
+	StandardExpressive = Same(StandardExpressive),
+	EntranceProductive = Same(EntranceProductive),
+	EntranceExpressive = Same(EntranceExpressive),
+	ExitProductive = Same(ExitProductive),
+	ExitExpressive = Same(ExitExpressive),
+	MozillaCurve = Same(MozillaCurve),
+
+	Constant = {
+		In = function(T: number): number
+			return if T >= 1 then 1 else 0
+		end,
+		Out = function(T: number): number
+			return if T > 0 then 1 else 0
+		end,
+		InOut = function(T: number): number
+			return if T >= 0.5 then 1 else 0
+		end,
+		OutIn = function(T: number): number
+			return if T < 0.5 then 1 else 0
+		end,
+	},
+
+	Quad = {
+		In = function(T: number): number
+			return T*T
+		end,
+		Out = function(T: number): number
+			return T*(2 - T)
+		end,
+		InOut = function(T: number): number
+			if T < 0.5 then
+				return 2*T*T
+			else
+				return 2*(2 - T)*T - 1
+			end
+		end,
+		OutIn = function(T: number): number
+			if T < 0.5 then
+				T *= 2
+				return T*(2 - T)/2
+			else
+				T = T*2 - 1
+				return T*T / 2 + 0.5
+			end
+		end,
+	},
+
+	Cubic = {
+		In = function(T: number): number
+			return T*T*T
+		end,
+		Out = function(T: number): number
+			T -= 1
+			return 1 + T*T*T
+		end,
+		InOut = function(T: number): number
+			if T < 0.5 then
+				return 4*T*T*T
+			else
+				T -= 1
+				return 1 + 4*T*T*T
+			end
+		end,
+		OutIn = function(T: number): number
+			if T < 0.5 then
+				T = 1 - T*2
+				return (1 - T*T*T) / 2
+			else
+				T = T*2 - 1
+				return T*T*T / 2 + 0.5
+			end
+		end,
+	},
+
+	Quart = {
+		In = function(T: number): number
+			return T*T*T*T
+		end,
+		Out = function(T: number): number
+			T -= 1
+			return 1 - T*T*T*T
+		end,
+		InOut = function(T: number): number
+			if T < 0.5 then
+				T *= T
+				return 8*T*T
+			else
+				T -= 1
+				return 1 - 8*T*T*T*T
+			end
+		end,
+		OutIn = function(T: number): number
+			if T < 0.5 then
+				T = T*2 - 1
+				return (1 - T*T*T*T)/2
+			else
+				T = T*2 - 1
+				return T*T*T*T / 2 + 0.5
+			end
+		end,
+	},
+
+	Quint = {
+		In = function(T: number): number
+			return T*T*T*T*T
+		end,
+		Out = function(T: number): number
+			T -= 1
+			return T*T*T*T*T + 1
+		end,
+		InOut = function(T: number): number
+			if T < 0.5 then
+				return 16*T*T*T*T*T
+			else
+				T -= 1
+				return 16*T*T*T*T*T + 1
+			end
+		end,
+		OutIn = function(T: number): number
+			if T < 0.5 then
+				T = T*2 - 1
+				return (T*T*T*T*T + 1)/2
+			else
+				T = T*2 - 1
+				return T*T*T*T*T / 2 + 0.5
+			end
+		end,
+	},
+
+	Back = {
+		In = function(T: number): number
+			return T*T*(3*T - 2)
+		end,
+		Out = function(T: number): number
+			local TSubOne = T - 1
+			return TSubOne*TSubOne*(T*2 + TSubOne) + 1
+		end,
+		InOut = function(T: number): number
+			if T < 0.5 then
+				return 2*T*T*(2*3*T - 2)
+			else
+				return 1 + 2*(T - 1)*(T - 1)*(2*3*T - 2 - 2)
+			end
+		end,
+		OutIn = function(T: number): number
+			if T < 0.5 then
+				T *= 2
+				local TSubOne = T - 1
+				return (TSubOne*TSubOne*(T*2 + TSubOne) + 1)/2
+			else
+				T = T*2 - 1
+				return T*T*(3*T - 2)/2 + 0.5
+			end
+		end,
+	},
+
+	Sine = {
+		In = function(T: number): number
+			return 1 - math_cos(T*HALF_PI)
+		end,
+		Out = function(T: number): number
+			return math_sin(T*HALF_PI)
+		end,
+		InOut = function(T: number): number
+			return (1 - math_cos(PI*T))/2
+		end,
+		OutIn = function(T: number): number
+			if T < 0.5 then
+				return math_sin(T*PI)/2
+			else
+				return (1 - math_cos((T*2 - 1)*HALF_PI))/2 + 0.5
+			end
+		end,
+	},
+
+	Bounce = {
+		In = InBounce,
+		Out = OutBounce,
+		InOut = function(T: number): number
+			if T < 0.5 then
+				return InBounce(2*T)/2
+			else
+				return OutBounce(2*T - 1)/2 + 0.5
+			end
+		end,
+		OutIn = function(T: number): number
+			if T < 0.5 then
+				return OutBounce(2*T)/2
+			else
+				return InBounce(2*T - 1)/2 + 0.5
+			end
+		end,
+	},
+
+	Elastic = {
+		In = InElastic,
+		Out = OutElastic,
+		InOut = function(T: number): number
+			if T < 0.5 then
+				return InElastic(2*T)/2
+			else
+				return OutElastic(2*T - 1)/2 + 0.5
+			end
+		end,
+		OutIn = function(T: number): number
+			if T < 0.5 then
+				return OutElastic(2*T)/2
+			else
+				return InElastic(2*T - 1)/2 + 0.5
+			end
+		end,
+	},
+
+	Expo = {
+		In = function(T: number): number
+			return T*T*math_exp(4*(T - 1))
+		end,
+		Out = function(T: number): number
+			return 1 - (1 - T)*(1 - T)/math_exp(4*T)
+		end,
+		InOut = function(T: number): number
+			if T < 0.5 then
+				return 2*T*T*math_exp(4*(2*T - 1))
+			else
+				return 1 - 2*(T - 1)*(T - 1)*math_exp(4*(1 - 2*T))
+			end
+		end,
+		OutIn = function(T: number): number
+			if T < 0.5 then
+				T *= 2
+				return (1 - (1 - T)*(1 - T)/math_exp(4*T))/2
+			else
+				T = T*2 - 1
+				return (T*T*math_exp(4*(T - 1)))/2 + 0.5
+			end
+		end,
+	},
+
+	Circ = {
+		In = function(T: number): number
+			return -(math_sqrt(1 - T*T) - 1)
+		end,
+		Out = function(T: number): number
+			T -= 1
+			return math_sqrt(1 - T*T)
+		end,
+		InOut = function(T: number): number
+			T *= 2
+			if T < 1 then
+				return -(math_sqrt(1 - T*T) - 1)/2
+			else
+				T -= 2
+				return (math_sqrt(1 - T*T) + 1)/2
+			end
+		end,
+		OutIn = function(T: number): number
+			if T < 0.5 then
+				T = T*2 - 1
+				return math_sqrt(1 - T*T)/2
+			else
+				T = T*2 - 1
+				return (-(math_sqrt(1 - T*T) - 1))/2 + 0.5
+			end
+		end,
+	},
+}
+TweenFunctions.CubicV2 = TweenFunctions.Cubic
+
+const Evaluate = function(Points: {{number}}, T: number): number
+	if T <= Points[1][1] then
+		return Points[1][2]
+	end
+
+	for i = 1, #Points - 1 do
+		local a = Points[i]
+		local b = Points[i + 1]
+
+		if T >= a[1] and T <= b[1] then
+			local span = b[1] - a[1]
+			if span <= 0 then
+				return b[2]
+			end
+			return math_lerp(a[2], b[2], (T - a[1]) / span)
+		end
+	end
+
+	return Points[#Points][2]
+end
+
+const NewEasing = function(Name: string, Points: {{number}}): EasingSet
+	local EasingTable = TweenFunctions[Name]
+	if not EasingTable then
+		table_sort(Points, function(a, b)
+			return a[1] < b[1]
+		end)
+		EasingTable = {
+			In = function(T: number): number
+				return Evaluate(Points, T)
+			end,
+			Out = function(T: number): number
+				return 1 - Evaluate(Points, 1 - T)
+			end,
+			InOut = function(T: number): number
+				if T < 0.5 then
+					return Evaluate(Points, T * 2) / 2
+				else
+					return 1 - Evaluate(Points, (1 - T) * 2) / 2
+				end
+			end,
+			OutIn = function(T: number): number
+				if T < 0.5 then
+					return (1 - Evaluate(Points, 1 - T * 2)) / 2
+				else
+					return 0.5 + Evaluate(Points, (T - 0.5) * 2) / 2
+				end
+			end
+		}
+		TweenFunctions[Name] = EasingTable
+	end
+	return EasingTable
+end
+
+--// Bezier
+const MakeBezier = function(x1: number, y1: number, x2: number, y2: number): Ease
+	local cx, cy = 3 * x1, 3 * y1
+	local bx, by = 3 * (x2 - x1) - cx, 3 * (y2 - y1) - cy
+	local ax, ay = 1 - cx - bx, 1 - cy - by
+	return function(x: number): number
+		if x <= 0 then
+			return 0
+		elseif x >= 1 then
+			return 1
+		end
+		local t = x
+		for _ = 1, 8 do
+			local off = ((ax * t + bx) * t + cx) * t - x
+			if math_abs(off) < 1e-6 then
+				return ((ay * t + by) * t + cy) * t
+			end
+			local slope = (3 * ax * t + 2 * bx) * t + cx
+			if math_abs(slope) < 1e-6 then
+				break
+			end
+			t -= off / slope
+		end
+		local low, high = 0, 1
+		t = x
+		for _ = 1, 40 do
+			local at = ((ax * t + bx) * t + cx) * t
+			if math_abs(at - x) < 1e-6 then
+				break
+			elseif at < x then
+				low = t
+			else
+				high = t
+			end
+			t = (low + high) / 2
+		end
+		return ((ay * t + by) * t + cy) * t
+	end
+end
+
+const Hermite = function(a: CurvePoint, b: CurvePoint, t: number): number
+	local span = b[1] - a[1]
+	if span <= 0 then
+		return b[2]
+	end
+	local u = (t - a[1]) / span
+	local v = 1 - u
+	return a[2] * (1 + 2 * u) * v * v + b[2] * (3 - 2 * u) * u * u + span * u * v * (a[3] * v - b[3] * u)
+end
+const MakeCurve = function(points: {CurvePoint}): Ease
+	const count = #points
+	return function(t: number): number
+		if t <= 0 then
+			return points[1][2]
+		elseif t >= 1 then
+			return points[count][2]
+		end
+		local low, high = 1, count
+		while high - low > 1 do
+			local middle = (low + high) // 2
+			if points[middle][1] <= t then
+				low = middle
+			else
+				high = middle
+			end
+		end
+		return Hermite(points[low], points[high], t)
+	end
+end
+
+const CURVE_STEPS = 512
+const FitCurve = function(ease: Ease): {CurvePoint}?
+	const values: {number} = table_create(CURVE_STEPS + 1, 0)
+	for i = 0, CURVE_STEPS do
+		const value = ease(i / CURVE_STEPS)
+		if type(value) ~= "number" or value ~= value or math_abs(value) > 100 then
+			return nil
+		end
+		values[i + 1] = value
+	end
+	local point = function(i: number): CurvePoint
+		const t = i / CURVE_STEPS
+		const before, after = math_max(t - 1e-4, 0), math_min(t + 1e-4, 1)
+		return {t, values[i + 1], (ease(after) - ease(before)) / (after - before)}
+	end
+	const points: {CurvePoint} = {point(0)}
+	local fit: (first: number, last: number) -> ()
+	fit = function(first: number, last: number)
+		local a, b = point(first), point(last)
+		local worst, worstAt = 2e-4, 0
+		for i = first + 1, last - 1 do
+			local off = math_abs(Hermite(a, b, i / CURVE_STEPS) - values[i + 1])
+			if off > worst then
+				worst, worstAt = off, i
+			end
+		end
+		if worstAt > 0 then
+			const middle = (first + last) // 2
+			fit(first, middle)
+			fit(middle, last)
+		else
+			table_insert(points, b)
+		end
+	end
+	fit(0, CURVE_STEPS)
+	const made = MakeCurve(points)
+	for i = 0, CURVE_STEPS * 2 do
+		const t = i / CURVE_STEPS / 2
+		if math_abs(made(t) - ease(t)) > 2e-3 then
+			return nil
+		end
+	end
+	return points
+end
+
+const EaseCache: {[any]: Ease} = setmetatable({}, {__mode = "k"}) :: any
+const Beziers: {[string]: Ease} = {}
+const EaseName = function(style: string, direction: string?): string
+	return if direction and direction ~= "In" then style .. " " .. direction else style
+end
+const ResolveEase = function(style: string, direction: string, curves: {[string]: {CurvePoint}}?): Ease?
+	const points = curves and curves[EaseName(style, direction)]
+	if points then
+		local ease = EaseCache[points]
+		if not ease then
+			ease = MakeCurve(points)
+			EaseCache[points] = ease
+		end
+		return ease
+	end
+	if string.sub(style, 1, 7) == "Bezier:" then
+		local ease = Beziers[style]
+		if not ease then
+			local x1, y1, x2, y2 = string.match(style, "^Bezier:([^,]+),([^,]+),([^,]+),([^,]+)$")
+			if not tonumber(x1) or not tonumber(y1) or not tonumber(x2) or not tonumber(y2) then
+				return nil
+			end
+			ease = MakeBezier(math_clamp(tonumber(x1) :: number, 0, 1), tonumber(y1) :: number, math_clamp(tonumber(x2) :: number, 0, 1), tonumber(y2) :: number)
+			Beziers[style] = ease
+		end
+		return ease
+	end
+	const set = TweenFunctions[style]
+	return if set then (set :: any)[direction] else nil
+end
+
+--// Timeline sampling
+local findIndex = function(times: {number}, count: number, cached: number, t: number): number
+	if t >= times[count] then
+		return count
+	end
+	if times[cached] <= t then
+		if times[cached + 1] > t then
+			return cached
+		end
+		if times[cached + 2] > t then
+			return cached + 1
+		end
+	elseif t <= times[1] then
+		return 1
+	end
+
+	local lo, hi = 1, count
+	while lo < hi do
+		local mid = (lo + hi + 1) // 2
+		if times[mid] <= t then
+			lo = mid
+		else
+			hi = mid - 1
+		end
+	end
+	return lo
+end
+
+local sampleTimeline = function(timeline: Timeline, cached: number, t: number): (CFrame, number)
+	local cframes = timeline.CFrames
+	local count = timeline.Count
+	if count == 1 then
+		return cframes[1], 1
+	end
+
+	local times = timeline.Times
+	local index = findIndex(times, count, cached, t)
+	local current = cframes[index]
+	local ease = timeline.Eases[index]
+	if not ease then
+		return current, index
+	end
+
+	local start = times[index]
+	local alpha = if t > start then (t - start) / (times[index + 1] - start) else 0
+	if ease ~= true then
+		alpha = (ease :: Ease)(alpha)
+	end
+	return Lerp(current, cframes[index + 1], alpha), index
+end
+
+local sampleCamera = function(timeline: Timeline, cached: number, t: number): (CFrame, number, number)
+	local times, cframes, fields = timeline.Times, timeline.CFrames, timeline.FieldsOfView :: {number}
+	local index = findIndex(times, timeline.Count, cached, t)
+	local start = times[index]
+	if not timeline.Eases[index] or t <= start then
+		return cframes[index], fields[index], index
+	end
+	local alpha = (t - start) / (times[index + 1] - start)
+	return Lerp(cframes[index], cframes[index + 1], alpha), math_lerp(fields[index], fields[index + 1], alpha), index
+end
+
+--// Compile
+const NewTimeline = function(): Timeline
+	return {Count = 0, Times = {}, CFrames = {}, Eases = {}}
+end
+
+const AddKey = function(timeline: Timeline, time: number, cframe: CFrame, ease: Ease)
+	local count = timeline.Count + 1
+	timeline.Count = count
+	timeline.Times[count] = time
+	timeline.CFrames[count] = cframe
+	timeline.Eases[count] = ease
+end
+
+const FinishTimeline = function(timeline: Timeline)
+	local times, cframes, eases = timeline.Times, timeline.CFrames, timeline.Eases
+	local count = timeline.Count
+
+	for i = 2, count do
+		if times[i] < times[i - 1] then
+			local order = table_create(count)
+			for k = 1, count do
+				order[k] = {Time = times[k], CFrame = cframes[k], Ease = eases[k], Order = k}
+			end
+			table_sort(order, function(a, b)
+				if a.Time ~= b.Time then
+					return a.Time < b.Time
+				end
+				return a.Order < b.Order
+			end)
+			for k, entry in order do
+				times[k], cframes[k], eases[k] = entry.Time, entry.CFrame, entry.Ease
+			end
+			break
+		end
+	end
+
+	local kept = 0
+	for i = 1, count do
+		local cframe = cframes[i]
+		if kept == 0 or cframes[kept] ~= cframe or (i < count and cframes[i + 1] ~= cframe) then
+			kept += 1
+			times[kept], cframes[kept], eases[kept] = times[i], cframe, eases[i]
+		end
+	end
+	for i = count, kept + 1, -1 do
+		times[i], cframes[i], eases[i] = nil :: any, nil :: any, nil :: any
+	end
+	timeline.Count = kept
+
+	const Hold = TweenFunctions.Constant.In
+	for i = 1, kept do
+		local ease = eases[i]
+		if i == kept or ease == Hold or cframes[i] == cframes[i + 1] then
+			eases[i] = false
+		elseif ease == Linear then
+			eases[i] = true
+		end
+	end
+end
+
+const CompileCamera = function(cameraKeys: {CameraKey}?): Timeline?
+	if not cameraKeys or #cameraKeys == 0 then
+		return nil
+	end
+	const sorted = table_clone(cameraKeys)
+	table_sort(sorted, function(a, b)
+		return a[1] < b[1]
+	end)
+	const timeline = NewTimeline()
+	const fields: {number} = {}
+	for index, key in sorted do
+		AddKey(timeline, key[1], key[2], Linear)
+		timeline.Eases[index] = key[4] ~= "Constant" and index < #sorted
+		fields[index] = key[3] or 70
+	end
+	timeline.FieldsOfView = fields
+	return timeline
+end
+
+const CompiledCache: {[AnimationData]: Compiled} = setmetatable({}, {__mode = "k"}) :: any
+
+const Compile = function(data: AnimationData): Compiled
+	local compiled: Compiled? = CompiledCache[data]
+	if compiled and compiled.Source == nil and rawget(data :: any, "Keyframes") == nil then
+		return compiled
+	end
+	const keyframes = data.Keyframes
+	if compiled and compiled.Source == keyframes and compiled.SourceCount == #keyframes and compiled.SourceCamera == data.Camera then
+		return compiled
+	end
+
+	local jointByKey: {[string]: JointInfo} = {}
+	local joints: {JointInfo} = {}
+	local root: Timeline? = nil
+	local rootName: string? = nil
+	local markers: {MarkerEntry} = {}
+	local keyframeEvents: {KeyframeEntry} = {}
+	local keyframeTimes: {[string]: number} = {}
+
+	for _, kf in keyframes do
+		local time = kf.Time
+
+		local keyframeName = kf.Name
+		if keyframeName then
+			if keyframeTimes[keyframeName] == nil then
+				keyframeTimes[keyframeName] = time
+			end
+			if keyframeName ~= "Keyframe" then
+				table_insert(keyframeEvents, {Time = time, Name = keyframeName})
+			end
+		end
+
+		if kf.Markers then
+			for _, marker in kf.Markers do
+				table_insert(markers, {Time = time, Name = marker.Name, Value = marker.Value})
+			end
+		end
+
+		if not kf.Poses then
+			continue
+		end
+
+		for _, pose in kf.Poses do
+			local styleName, directionName = pose[4] or "Linear", pose[5] or "In"
+			local ease = ResolveEase(styleName, directionName, data.Curves)
+			if not ease then
+				if not TweenFunctions[styleName] then
+					warn(`AnimationTrack: unknown easing style "{styleName}", using Linear`)
+				end
+				ease = Linear
+			end
+
+			local part0Name: string? = pose[1]
+			local part1Name: string = pose[2]
+			if part0Name == nil then
+				if rootName == nil then
+					rootName = part1Name
+					root = NewTimeline()
+				end
+				if part1Name == rootName and root then
+					AddKey(root, time, pose[3], ease :: Ease)
+				end
+			else
+				local key = JointKey(part0Name, part1Name)
+				local joint = jointByKey[key]
+				if not joint then
+					joint = {Name = part1Name, Part0 = part0Name, Key = key, Timeline = NewTimeline()} :: JointInfo
+					jointByKey[key] = joint
+					table_insert(joints, joint)
+				end
+				AddKey(joint.Timeline, time, pose[3], ease :: Ease)
+			end
+		end
+	end
+
+	for _, joint in joints do
+		FinishTimeline(joint.Timeline)
+	end
+	local rootMoves = false
+	if root then
+		FinishTimeline(root)
+		rootMoves = root.Count > 1 or root.CFrames[1] ~= CFrame_identity
+	end
+	table_sort(markers, SortByTime)
+	table_sort(keyframeEvents, SortByTime)
+
+	const cameraKeys = data.Camera
+	const camera = CompileCamera(cameraKeys)
+
+	const made: Compiled = {
+		Source = keyframes,
+		SourceCount = #keyframes,
+		SourceCamera = cameraKeys,
+
+		Joints = joints,
+		Root = root,
+		RootMoves = rootMoves,
+		Camera = camera,
+		Markers = markers,
+		KeyframeEvents = keyframeEvents,
+		KeyframeTimes = keyframeTimes
+	}
+	CompiledCache[data] = made
+	return made
+end
+
+--// Packed animations
+const PACK_VERSION = 4
+const TURN_SCALE = 32767 / math_pi
+const FLAG_TURN_KEYS, FLAG_TURN_SAME = 1, 2
+const FLAG_MOVE_KEYS, FLAG_MOVE_SAME, FLAG_MOVE_EXACT = 4, 8, 16
+const FLAG_EASES, FLAG_CAMERA = 32, 64
+
+const VARIANT_NIL, VARIANT_STRING, VARIANT_BOOLEAN, VARIANT_INT, VARIANT_FLOAT, VARIANT_DOUBLE, VARIANT_ARRAY, VARIANT_DICTIONARY, VARIANT_BUFFER =
+	1, 2, 3, 4, 5, 6, 7, 8, 0x28
+
+local WriteVariant: (W: any, value: any) -> ()
+WriteVariant = function(W: any, value: any)
+	const kind = type(value)
+	if kind == "string" then
+		W:WriteU8(VARIANT_STRING)
+		W:WriteString(value)
+	elseif kind == "boolean" then
+		W:WriteU8(VARIANT_BOOLEAN)
+		W:WriteU8(if value then 1 else 0)
+	elseif kind == "number" then
+		W:WriteU8(VARIANT_DOUBLE)
+		W:WriteF64(value)
+	elseif kind == "buffer" then
+		W:WriteU8(VARIANT_BUFFER)
+		W:WriteString(buffer_tostring(value))
+	elseif kind == "table" then
+		if #value > 0 or next(value) == nil then
+			W:WriteU8(VARIANT_ARRAY)
+			W:WriteU32(#value)
+			for _, item in ipairs(value) do
+				WriteVariant(W, item)
+			end
+		else
+			const keys: {string} = {}
+			for key in value do
+				table_insert(keys, key)
+			end
+			table_sort(keys)
+			W:WriteU8(VARIANT_DICTIONARY)
+			W:WriteU32(#keys)
+			for _, key in keys do
+				W:WriteString(key)
+				WriteVariant(W, value[key])
+			end
+		end
+	else
+		error(`Pack: can't write a {kind}`)
+	end
+end
+
+local ReadVariant: (R: any) -> any
+ReadVariant = function(R: any): any
+	const tag = R:ReadU8()
+	if tag == VARIANT_NIL then
+		return nil
+	elseif tag == VARIANT_STRING then
+		return R:ReadString()
+	elseif tag == VARIANT_BOOLEAN then
+		return R:ReadU8() == 1
+	elseif tag == VARIANT_DOUBLE then
+		return R:ReadF64()
+	elseif tag == VARIANT_FLOAT then
+		return R:ReadF32()
+	elseif tag == VARIANT_INT then
+		const value = R:ReadU32()
+		return if value >= 2147483648 then value - 4294967296 else value
+	elseif tag == VARIANT_BUFFER then
+		return buffer_fromstring(R:ReadString())
+	elseif tag == VARIANT_ARRAY then
+		const list: {any} = {}
+		for index = 1, R:ReadU32() do
+			list[index] = ReadVariant(R)
+		end
+		return list
+	elseif tag == VARIANT_DICTIONARY then
+		const map: {[string]: any} = {}
+		for _ = 1, R:ReadU32() do
+			const key = R:ReadString()
+			map[key] = ReadVariant(R)
+		end
+		return map
+	end
+	error(`Unpack: unexpected data ({tag})`)
+end
+
+local SameVariant: (a: any, b: any) -> boolean
+SameVariant = function(a: any, b: any): boolean
+	if type(a) ~= type(b) then
+		return false
+	elseif type(a) == "buffer" then
+		return buffer_tostring(a) == buffer_tostring(b)
+	elseif type(a) ~= "table" then
+		return a == b
+	end
+	for key, item in a do
+		if not SameVariant(item, b[key]) then
+			return false
+		end
+	end
+	for key in b do
+		if a[key] == nil then
+			return false
+		end
+	end
+	return true
+end
+
+const ValueToBuffer = function(value: any): buffer
+	if SerializationService then
+		local ok, made = pcall(function()
+			return SerializationService:SerializeValue(value)
+		end)
+		if ok and type(made) == "buffer" then
+			local read, back = pcall(ReadVariant, NewReader(made))
+			if read and SameVariant(value, back) then
+				return made
+			end
+		end
+	end
+	const W = NewWriter()
+	WriteVariant(W, value)
+	const result = buffer_create(W.pos)
+	buffer_copy(result, 0, W.buf, 0, W.pos)
+	return result
+end
+
+const BufferToValue = function(data: buffer): any
+	if SerializationService then
+		local ok, value = pcall(function()
+			return SerializationService:DeserializeValue(data)
+		end)
+		if ok and type(value) == "table" and type(value.Az) == "number" then
+			return value
+		end
+	end
+	return ReadVariant(NewReader(data))
+end
+
+const WriteVarint = function(W: any, value: number)
+	while value >= 128 do
+		W:WriteU8(value % 128 + 128)
+		value //= 128
+	end
+	W:WriteU8(value)
+end
+const ReadVarint = function(R: any): number
+	local value, scale = 0, 1
+	while true do
+		const byte = R:ReadU8()
+		value += byte % 128 * scale
+		if byte < 128 then
+			return value
+		end
+		scale *= 128
+	end
+end
+const Finished = function(W: any): buffer
+	const result = buffer_create(W.pos)
+	buffer_copy(result, 0, W.buf, 0, W.pos)
+	return result
+end
+
+const ToTurn = function(value: CFrame): (number, number, number)
+	local x, y, z, w = ToQuaternion(value)
+	if w < 0 then
+		x, y, z, w = -x, -y, -z, -w
+	end
+	local size = math_sqrt(x * x + y * y + z * z)
+	if size < 1e-7 then
+		return 0, 0, 0
+	end
+	local scale = 2 * math_atan2(size, w) / size
+	return x * scale, y * scale, z * scale
+end
+const FromTurn = function(px: number, py: number, pz: number, x: number, y: number, z: number): CFrame
+	local angle = math_sqrt(x * x + y * y + z * z)
+	if angle < 1e-9 then
+		return if px == 0 and py == 0 and pz == 0 then CFrame_identity else CFrame_new(px, py, pz)
+	end
+	local s = math_sin(angle / 2) / angle
+	return CFrame_new(px, py, pz, x * s, y * s, z * s, math_cos(angle / 2))
+end
+
+const WriteColumn = function(high: any, low: any, codes: {number})
+	local before = 0
+	for _, code in codes do
+		local change = (code - before) % 65536
+		change = if change < 32768 then change * 2 else (65536 - change) * 2 - 1
+		high:WriteU8(change // 256)
+		low:WriteU8(change % 256)
+		before = code
+	end
+end
+const ReadColumn = function(high: any, low: any, count: number): {number}
+	const codes = table_create(count, 0)
+	const highBuffer, lowBuffer = high.buf, low.buf
+	const highStart, lowStart = high.pos, low.pos
+	local code = 0
+	for i = 1, count do
+		local change = buffer_readu8(highBuffer, highStart + i - 1) * 256 + buffer_readu8(lowBuffer, lowStart + i - 1)
+		code = (code + (if change % 2 == 0 then change // 2 else -(change // 2) - 1)) % 65536
+		codes[i] = code
+	end
+	high.pos += count
+	low.pos += count
+	return codes
+end
+
+const Difference = function(a: CFrame, b: CFrame): number
+	return math_max(vector_magnitude(a.Position - b.Position), vector_magnitude(a.LookVector - b.LookVector), vector_magnitude(a.UpVector - b.UpVector))
+end
+type PackKey = {Time: number, CFrame: CFrame, Ease: string, Field: number?}
+const Thin = function(keys: {PackKey}, tolerance: number): {PackKey}
+	const count = #keys
+	const keep = table_create(count, false)
+	const spans: {number} = {}
+	local from = 1
+	keep[1], keep[count] = true, true
+	for i = 2, count do
+		if keys[i].Ease ~= "Linear" or keys[i - 1].Ease ~= "Linear" or i == count then
+			keep[i] = true
+			if keys[i - 1].Ease == "Linear" and i - from > 1 then
+				table_insert(spans, from)
+				table_insert(spans, i)
+			end
+			from = i
+		end
+	end
+	while #spans > 0 do
+		local last = table_remove(spans) :: number
+		local first = table_remove(spans) :: number
+		local a, b = keys[first], keys[last]
+		local span = b.Time - a.Time
+		local worst, worstAt = tolerance, 0
+		for i = first + 1, last - 1 do
+			local key = keys[i]
+			local alpha = if span > 0 then (key.Time - a.Time) / span else 0
+			local off = Difference(Lerp(a.CFrame, b.CFrame, alpha), key.CFrame)
+			if key.Field then
+				off = math_max(off, math_abs(math_lerp(a.Field :: number, b.Field :: number, alpha) - key.Field) / 20)
+			end
+			if off > worst then
+				worst, worstAt = off, i
+			end
+		end
+		if worstAt > 0 then
+			keep[worstAt] = true
+			table_insert(spans, first)
+			table_insert(spans, worstAt)
+			table_insert(spans, worstAt)
+			table_insert(spans, last)
+		end
+	end
+	const kept: {PackKey} = {}
+	for i, key in keys do
+		if keep[i] then
+			table_insert(kept, key)
+		end
+	end
+	if #kept == 2 and Difference(kept[1].CFrame, kept[2].CFrame) == 0 and kept[1].Field == kept[2].Field then
+		kept[2] = nil
+	end
+	return kept
+end
+
+const FindRate = function(joints: {{Keys: {PackKey}}}): number
+	for _, rate in {24, 30, 60, 120, 240, 1000, 4800} do
+		local fits = true
+		for _, joint in joints do
+			for _, key in joint.Keys do
+				local ticks = key.Time * rate
+				if math_abs(ticks - math_round(ticks)) > 1e-3 or ticks < 0 then
+					fits = false
+					break
+				end
+			end
+			if not fits then
+				break
+			end
+		end
+		if fits then
+			return rate
+		end
+	end
+	return 0
+end
+
+const PackAnimation = function(data: AnimationData, tolerance: number?): any
+	const parts: {string} = {}
+	const partIndex: {[string]: number} = {}
+	local indexOf = function(name: string?): number
+		if name == nil then
+			return 0
+		end
+		local index = partIndex[name]
+		if not index then
+			table_insert(parts, name)
+			index = #parts
+			partIndex[name] = index
+		end
+		return index
+	end
+
+	const joints: {{Part0: number, Part1: number, Camera: boolean?, Keys: {PackKey}}} = {}
+	const byKey: {[string]: any} = {}
+	const markers: {any}, names: {any} = {}, {}
+	local rootName: string? = nil
+	const sorted = table_clone(data.Keyframes)
+	table_sort(sorted, SortByTime)
+	const namedBefore: {[string]: boolean} = {}
+	for _, kf in sorted do
+		const name = kf.Name
+		if name and (name ~= "Keyframe" or not namedBefore[name]) then
+			namedBefore[name] = true
+			table_insert(names, kf.Time)
+			table_insert(names, name)
+		end
+		for _, marker in kf.Markers or {} do
+			table_insert(markers, kf.Time)
+			table_insert(markers, marker.Name)
+			table_insert(markers, marker.Value or "")
+		end
+		for _, pose in kf.Poses or {} do
+			local part0: string?, part1: string = pose[1], pose[2]
+			if part0 == nil then
+				rootName = rootName or part1
+				if part1 ~= rootName then
+					continue
+				end
+			end
+			const key = JointKey(part0, part1)
+			local joint = byKey[key]
+			if not joint then
+				joint = {Part0 = indexOf(part0), Part1 = indexOf(part1), Keys = {}}
+				byKey[key] = joint
+				table_insert(joints, joint)
+			end
+			const style, direction = pose[4] or "Linear", pose[5] or "In"
+			const known = ResolveEase(style, direction, data.Curves)
+			table_insert(joint.Keys, {Time = kf.Time, CFrame = pose[3], Ease = if style == "Linear" or not known then "Linear" else EaseName(style, direction)})
+		end
+	end
+	if data.Camera and #data.Camera > 0 then
+		const camera = {Part0 = 0, Part1 = 0, Camera = true, Keys = {} :: {PackKey}}
+		const cameraKeys = table_clone(data.Camera)
+		table_sort(cameraKeys, function(a, b)
+			return a[1] < b[1]
+		end)
+		for _, key in cameraKeys do
+			table_insert(camera.Keys, {Time = key[1], CFrame = key[2], Field = key[3] or 70, Ease = if key[4] == "Constant" then "Constant" else "Linear"})
+		end
+		table_insert(joints, camera)
+	end
+	for _, joint in joints do
+		const keys = joint.Keys
+		for i, key in keys do
+			if i == #keys or (key.CFrame == keys[i + 1].CFrame and not joint.Camera) then
+				key.Ease = "Linear"
+			end
+		end
+		joint.Keys = Thin(joint.Keys, tolerance or 0.001)
+	end
+
+	const rate = FindRate(joints)
+	const head, times, eases, fields = NewWriter(), NewWriter(), NewWriter(), NewWriter()
+	const turns, turnsLow, moves, movesLow = NewWriter(), NewWriter(), NewWriter(), NewWriter()
+	const easeNames: {string} = {}
+	const easeIndex: {[string]: number} = {Linear = 0}
+
+	for _, joint in joints do
+		const keys = joint.Keys
+		local flags = if joint.Camera then FLAG_CAMERA else 0
+
+		const tx: {number}, ty: {number}, tz: {number} = {}, {}, {}
+		const px: {number}, py: {number}, pz: {number} = {}, {}, {}
+		local eased, turning, moving = false, false, false
+		local lowX, lowY, lowZ, highX, highY, highZ = math.huge, math.huge, math.huge, -math.huge, -math.huge, -math.huge
+		for i, key in keys do
+			local x, y, z = ToTurn(key.CFrame)
+			tx[i], ty[i], tz[i] = math_round(x * TURN_SCALE) % 65536, math_round(y * TURN_SCALE) % 65536, math_round(z * TURN_SCALE) % 65536
+			turning = turning or tx[i] ~= tx[1] or ty[i] ~= ty[1] or tz[i] ~= tz[1]
+			local cframe = key.CFrame
+			x, y, z = cframe.X, cframe.Y, cframe.Z
+			px[i], py[i], pz[i] = x, y, z
+			lowX, lowY, lowZ = math_min(lowX, x), math_min(lowY, y), math_min(lowZ, z)
+			highX, highY, highZ = math_max(highX, x), math_max(highY, y), math_max(highZ, z)
+			eased = eased or key.Ease ~= "Linear"
+		end
+		const range = math_max(highX - lowX, highY - lowY, highZ - lowZ)
+		moving = range > 1e-5
+		if eased then
+			flags += FLAG_EASES
+		end
+		if turning then
+			flags += FLAG_TURN_KEYS
+		elseif tx[1] ~= 0 or ty[1] ~= 0 or tz[1] ~= 0 then
+			flags += FLAG_TURN_SAME
+		end
+		if moving then
+			flags += if range > 32 then FLAG_MOVE_KEYS + FLAG_MOVE_EXACT else FLAG_MOVE_KEYS
+		elseif math_max(math_abs(px[1]), math_abs(py[1]), math_abs(pz[1])) > 1e-6 then
+			flags += FLAG_MOVE_SAME
+		end
+
+		head:WriteU8(flags)
+		if not joint.Camera then
+			WriteVarint(head, joint.Part0)
+			WriteVarint(head, joint.Part1)
+		end
+		WriteVarint(head, #keys)
+
+		local tick = 0
+		for _, key in keys do
+			if rate > 0 then
+				local now = math_round(key.Time * rate)
+				WriteVarint(times, now - tick)
+				tick = now
+			else
+				times:WriteF64(key.Time)
+			end
+			if eased then
+				local code = easeIndex[key.Ease]
+				if not code then
+					table_insert(easeNames, key.Ease)
+					code = #easeNames
+					easeIndex[key.Ease] = code
+				end
+				eases:WriteU8(code)
+			end
+			if joint.Camera then
+				fields:WriteF32(key.Field)
+			end
+		end
+
+		if turning then
+			WriteColumn(turns, turnsLow, tx)
+			WriteColumn(turns, turnsLow, ty)
+			WriteColumn(turns, turnsLow, tz)
+		elseif bit32.band(flags, FLAG_TURN_SAME) > 0 then
+			for _, code in {tx[1], ty[1], tz[1]} do
+				head:WriteU8(code % 256)
+				head:WriteU8(code // 256)
+			end
+		end
+		if not moving then
+			if bit32.band(flags, FLAG_MOVE_SAME) > 0 then
+				head:WriteF32(px[1]); head:WriteF32(py[1]); head:WriteF32(pz[1])
+			end
+		elseif range > 32 then
+			for _, column in {px, py, pz} do
+				for _, value in column do
+					moves:WriteF32(value)
+				end
+			end
+		else
+			head:WriteF32(range); head:WriteF32(lowX); head:WriteF32(lowY); head:WriteF32(lowZ)
+			for axis, column in {px, py, pz} do
+				local low = if axis == 1 then lowX elseif axis == 2 then lowY else lowZ
+				for i, value in column do
+					column[i] = math_round((value - low) / range * 65535)
+				end
+				WriteColumn(moves, movesLow, column)
+			end
+		end
+	end
+
+	const curveNames: {string} = {}
+	const curveBytes = NewWriter()
+	local ownEasings = false
+	for _, name in easeNames do
+		const points = data.Curves and data.Curves[name]
+		ownEasings = ownEasings or points ~= nil or string.sub(name, 1, 7) == "Bezier:"
+		if not points then
+			continue
+		end
+		table_insert(curveNames, name)
+		WriteVarint(curveBytes, #points)
+		for axis = 1, 3 do
+			local low, high = math.huge, -math.huge
+			for _, item in points do
+				low, high = math_min(low, item[axis]), math_max(high, item[axis])
+			end
+			const range = math_max(high - low, 1e-6)
+			curveBytes:WriteF32(low); curveBytes:WriteF32(range)
+			for _, item in points do
+				const code = math_round((item[axis] - low) / range * 65535)
+				curveBytes:WriteU8(code // 256)
+				curveBytes:WriteU8(code % 256)
+			end
+		end
+	end
+
+	const packed: any = {
+		Az = if ownEasings then PACK_VERSION else 3,
+		Name = data.Name or "Animation",
+		Loop = data.Loop == true,
+		Priority = GetPriorityValue(data.Priority),
+		Length = data.Length,
+		Rate = rate,
+		Parts = parts,
+		Joints = Finished(head),
+		Times = Finished(times)
+	}
+	local add = function(name: string, W: any)
+		if W.pos > 0 then
+			packed[name] = Finished(W)
+		end
+	end
+	add("Turns", turns)
+	add("TurnsLow", turnsLow)
+	add("Moves", moves)
+	add("MovesLow", movesLow)
+	add("Eases", eases)
+	add("Fields", fields)
+	if #easeNames > 0 then
+		packed.EaseNames = easeNames
+	end
+	if #curveNames > 0 then
+		packed.CurveNames = curveNames
+		packed.Curves = Finished(curveBytes)
+	end
+	if #markers > 0 then
+		packed.Markers = markers
+	end
+	if #names > 0 then
+		packed.Names = names
+	end
+	const origin = data.Origin
+	if origin then
+		const W = NewWriter()
+		local x, y, z, w = ToQuaternion(origin)
+		for _, value in {origin.X, origin.Y, origin.Z, x, y, z, w} do
+			W:WriteF32(value)
+		end
+		packed.Origin = Finished(W)
+	end
+	return packed
+end
+
+type UnpackedJoint = {Part0: string?, Part1: string, Camera: boolean, Times: {number}, CFrames: {CFrame}, Eases: {string}?, Fields: {number}?}
+const NoBytes = buffer_create(0)
+const ReadJoints = function(packed: any): {UnpackedJoint}
+	const head, times, eases, fields = NewReader(packed.Joints), NewReader(packed.Times), NewReader(packed.Eases or NoBytes), NewReader(packed.Fields or NoBytes)
+	const turns, turnsLow = NewReader(packed.Turns or NoBytes), NewReader(packed.TurnsLow or NoBytes)
+	const moves, movesLow = NewReader(packed.Moves or NoBytes), NewReader(packed.MovesLow or NoBytes)
+	const rate, parts = packed.Rate, packed.Parts
+	const size = buffer.len(packed.Joints)
+	const easeNames = packed.EaseNames or {}
+	const out: {UnpackedJoint} = {}
+
+	while head.pos < size do
+		const flags = head:ReadU8()
+		const has = function(flag: number): boolean
+			return bit32.band(flags, flag) > 0
+		end
+		const joint: UnpackedJoint = {Part1 = "", Camera = has(FLAG_CAMERA), Times = {}, CFrames = {}} :: any
+		if not joint.Camera then
+			const part0 = ReadVarint(head)
+			joint.Part0 = if part0 > 0 then parts[part0] else nil
+			joint.Part1 = parts[ReadVarint(head)]
+		end
+		const count = ReadVarint(head)
+
+		const jointTimes = table_create(count, 0)
+		local tick = 0
+		for i = 1, count do
+			if rate > 0 then
+				tick += ReadVarint(times)
+				jointTimes[i] = tick / rate
+			else
+				jointTimes[i] = times:ReadF64()
+			end
+		end
+		joint.Times = jointTimes
+		if has(FLAG_EASES) then
+			const names: {string} = table_create(count, "Linear")
+			for i = 1, count do
+				names[i] = easeNames[eases:ReadU8()] or "Linear"
+			end
+			joint.Eases = names
+		end
+		if joint.Camera then
+			const list = table_create(count, 70)
+			for i = 1, count do
+				list[i] = fields:ReadF32()
+			end
+			joint.Fields = list
+		end
+
+		local angle = function(code: number): number
+			return (if code >= 32768 then code - 65536 else code) / TURN_SCALE
+		end
+		local tx: {number}?, ty: {number}?, tz: {number}? = nil, nil, nil
+		local x, y, z = 0, 0, 0
+		if has(FLAG_TURN_KEYS) then
+			tx, ty, tz = ReadColumn(turns, turnsLow, count), ReadColumn(turns, turnsLow, count), ReadColumn(turns, turnsLow, count)
+		elseif has(FLAG_TURN_SAME) then
+			x = angle(head:ReadU8() + head:ReadU8() * 256)
+			y = angle(head:ReadU8() + head:ReadU8() * 256)
+			z = angle(head:ReadU8() + head:ReadU8() * 256)
+		end
+		local mx: {number}?, my: {number}?, mz: {number}? = nil, nil, nil
+		local px, py, pz, scale = 0, 0, 0, 1
+		if has(FLAG_MOVE_EXACT) then
+			local column = function(): {number}
+				const list = table_create(count, 0)
+				for i = 1, count do
+					list[i] = moves:ReadF32()
+				end
+				return list
+			end
+			mx, my, mz = column(), column(), column()
+		elseif has(FLAG_MOVE_KEYS) then
+			scale = head:ReadF32() / 65535
+			px, py, pz = head:ReadF32(), head:ReadF32(), head:ReadF32()
+			mx, my, mz = ReadColumn(moves, movesLow, count), ReadColumn(moves, movesLow, count), ReadColumn(moves, movesLow, count)
+		elseif has(FLAG_MOVE_SAME) then
+			px, py, pz = head:ReadF32(), head:ReadF32(), head:ReadF32()
+		end
+
+		const cframes = joint.CFrames
+		for i = 1, count do
+			if tx then
+				x, y, z = angle(tx[i]), angle((ty :: {number})[i]), angle((tz :: {number})[i])
+			end
+			if mx then
+				cframes[i] = FromTurn(px + mx[i] * scale, py + (my :: {number})[i] * scale, pz + (mz :: {number})[i] * scale, x, y, z)
+			else
+				cframes[i] = FromTurn(px, py, pz, x, y, z)
+			end
+		end
+		table_insert(out, joint)
+	end
+	return out
+end
+
+const Directions = {In = true, Out = true, InOut = true, OutIn = true}
+local splitEase = function(name: string): (string, string)
+	local style, direction = string.match(name, "^(.+) (%a+)$")
+	if style and Directions[direction] then
+		return style, direction :: string
+	end
+	return name, "In"
+end
+
+const ReadCurves = function(packed: any): {[string]: {CurvePoint}}?
+	if not packed.Curves then
+		return nil
+	end
+	const R = NewReader(packed.Curves)
+	const curves: {[string]: {CurvePoint}} = {}
+	for _, name in packed.CurveNames do
+		const count = ReadVarint(R)
+		const points: {CurvePoint} = table_create(count)
+		for i = 1, count do
+			points[i] = {0, 0, 0}
+		end
+		for axis = 1, 3 do
+			const low, range = R:ReadF32(), R:ReadF32()
+			for i = 1, count do
+				points[i][axis] = low + (R:ReadU8() * 256 + R:ReadU8()) / 65535 * range
+			end
+		end
+		curves[name] = points
+	end
+	return curves
+end
+
+const UnpackAnimation = function(packed: any): AnimationData
+	if packed.Az > PACK_VERSION then
+		error("this animation is from a newer Azurion: update the Animator module")
+	end
+	const info: {JointInfo} = {}
+	const root: {Timeline?} = {}
+	const cameraKeys: {CameraKey} = {}
+	const joints = ReadJoints(packed)
+	const ownCurves = ReadCurves(packed)
+	for _, joint in joints do
+		const names = joint.Eases
+		if joint.Camera then
+			for i, time in joint.Times do
+				cameraKeys[i] = {time, joint.CFrames[i], (joint.Fields :: {number})[i], if names and names[i] == "Constant" then "Constant" else nil}
+			end
+			continue
+		end
+		const curves: {Ease | boolean} = table_create(#joint.Times, Linear)
+		if names then
+			for i, name in names do
+				local style, direction = splitEase(name)
+				curves[i] = ResolveEase(style, direction, ownCurves) or Linear
+			end
+		end
+		const timeline: Timeline = {Count = #joint.Times, Times = joint.Times, CFrames = joint.CFrames, Eases = curves}
+		FinishTimeline(timeline)
+		if joint.Part0 == nil then
+			root[1] = timeline
+		else
+			table_insert(info, {Name = joint.Part1, Part0 = joint.Part0, Key = JointKey(joint.Part0, joint.Part1), Timeline = timeline})
+		end
+	end
+
+	const markers: {MarkerEntry}, events: {KeyframeEntry}, keyframeTimes: {[string]: number} = {}, {}, {}
+	const packedMarkers, packedNames = packed.Markers or {}, packed.Names or {}
+	for i = 1, #packedMarkers, 3 do
+		table_insert(markers, {Time = packedMarkers[i], Name = packedMarkers[i + 1], Value = packedMarkers[i + 2]})
+	end
+	for i = 1, #packedNames, 2 do
+		local time, name = packedNames[i], packedNames[i + 1]
+		keyframeTimes[name] = keyframeTimes[name] or time
+		if name ~= "Keyframe" then
+			table_insert(events, {Time = time, Name = name})
+		end
+	end
+
+	local made: {KeyframeData}? = nil
+	local build = function(): {KeyframeData}
+		if made then
+			return made
+		end
+		const list: {KeyframeData} = {}
+		const byTime: {[number]: any} = {}
+		local at = function(time: number): any
+			local keyframe = byTime[time]
+			if not keyframe then
+				keyframe = {Time = time, Poses = {}}
+				byTime[time] = keyframe
+				table_insert(list, keyframe)
+			end
+			return keyframe
+		end
+		for _, joint in ReadJoints(packed) do
+			if joint.Camera then
+				continue
+			end
+			for i, time in joint.Times do
+				const pose: {any} = {[2] = joint.Part1, [3] = joint.CFrames[i]}
+				pose[1] = joint.Part0
+				if joint.Eases then
+					local style, direction = splitEase(joint.Eases[i])
+					if style ~= "Linear" then
+						pose[4] = style
+						pose[5] = if direction ~= "In" then direction else nil
+					end
+				end
+				table_insert(at(time).Poses, pose)
+			end
+		end
+		for i = 1, #packedNames, 2 do
+			at(packedNames[i]).Name = packedNames[i + 1]
+		end
+		for _, marker in markers do
+			const keyframe = at(marker.Time)
+			keyframe.Markers = keyframe.Markers or {}
+			table_insert(keyframe.Markers, {Name = marker.Name, Value = marker.Value})
+		end
+		table_sort(list, SortByTime)
+		made = list
+		return list
+	end
+
+	local origin: CFrame? = nil
+	if packed.Origin then
+		const R = NewReader(packed.Origin)
+		origin = CFrame_new(R:ReadF32(), R:ReadF32(), R:ReadF32(), R:ReadF32(), R:ReadF32(), R:ReadF32(), R:ReadF32())
+	end
+	const data: any = setmetatable({
+		Name = packed.Name,
+		Loop = packed.Loop,
+		Priority = packed.Priority,
+		Length = packed.Length,
+		Camera = if #cameraKeys > 0 then cameraKeys else nil,
+		Curves = ownCurves,
+		Origin = origin
+	}, {
+		__index = function(_, key)
+			return if key == "Keyframes" then build() else nil
+		end
+	})
+	const rootTimeline = root[1]
+	CompiledCache[data] = {
+		Source = nil,
+		SourceCount = 0,
+		SourceCamera = data.Camera,
+
+		Joints = info,
+		Root = rootTimeline,
+		RootMoves = rootTimeline ~= nil and (rootTimeline.Count > 1 or rootTimeline.CFrames[1] ~= CFrame_identity),
+		Camera = CompileCamera(data.Camera),
+		Markers = markers,
+		KeyframeEvents = events,
+		KeyframeTimes = keyframeTimes
+	}
+	return data
+end
+
+const ZSTD_MAGIC = "\40\181\47\253"
+const TEXT_PREFIX = "AZA1:"
+
+const Pack = function(data: AnimationData, compress: boolean?, tolerance: number?): buffer
+	const packed = ValueToBuffer(PackAnimation(data, tolerance))
+	if compress ~= false and EncodingService then
+		local ok, small = pcall(function()
+			return EncodingService:CompressBuffer(packed, (Enum :: any).CompressionAlgorithm.Zstd, 19)
+		end)
+		if ok and type(small) == "buffer" and buffer.len(small) > 0 and buffer.len(small) < buffer.len(packed) then
+			return small
+		end
+	end
+	return packed
+end
+
+const Unpack = function(input: buffer | string): any
+	local bytes: string = if type(input) == "string" then input else buffer_tostring(input :: any)
+	if string.sub(bytes, 1, #TEXT_PREFIX) == TEXT_PREFIX then
+		assert(EncodingService, "this animation is text, and there's no EncodingService here to read it")
+		bytes = buffer_tostring(EncodingService:Base64Decode(buffer_fromstring(string.sub(bytes, #TEXT_PREFIX + 1))))
+	end
+	if string.sub(bytes, 1, 4) == ZSTD_MAGIC then
+		assert(EncodingService, "this animation is compressed, and there's no EncodingService here to read it")
+		bytes = buffer_tostring(EncodingService:DecompressBuffer(buffer_fromstring(bytes), (Enum :: any).CompressionAlgorithm.Zstd))
+	end
+	if string.byte(bytes, 1) == VARIANT_DICTIONARY then
+		const value = BufferToValue(buffer_fromstring(bytes))
+		if type(value) == "table" and value.Az then
+			return UnpackAnimation(value)
+		end
+		return value
+	end
+	return Deserialize(bytes)
+end
+
+--// AnimationTrack //
+local AnimationTrack: any = {}
+AnimationTrack.__index = AnimationTrack
+
+AnimationTrack.AdjustSpeed = function(self: AnimationTrack, speed: number?)
+	self.Speed = speed or 1
+end
+
+AnimationTrack.AdjustWeight = function(self: AnimationTrack, weight: number?, fadeTime: number?)
+	local targetWeight = weight or 1
+	local fade = fadeTime or 0.100000001
+
+	self.Weight = targetWeight
+	self.WeightTarget = targetWeight
+	self.FadeTime = fade
+
+	if self._stopping then
+		return
+	end
+
+	self._fadeStart = self.WeightCurrent
+	self._fadeElapsed = 0
+	self._fadeTarget = targetWeight
+	self._fadeDuration = fade
+	if fade <= 0 then
+		self.WeightCurrent = targetWeight
+	end
+end
+
+AnimationTrack.GetMarkerReachedSignal = function(self: AnimationTrack, name: string): Signal<string>
+	local Event = self._markerReachedSignals[name]
+	if not Event then
+		Event = CreateSignal()
+		self._markerReachedSignals[name] = Event
+	end
+	return Event
+end
+
+AnimationTrack.GetTimeOfKeyframe = function(self: AnimationTrack, keyframeName: string): number?
+	return self._keyframeTimes[keyframeName] or warn("Could not find a keyframe by that name!")
+end
+
+AnimationTrack._fireEvents = function(self: AnimationTrack, from: number, to: number)
+	local markers = self._markers
+	local signals = self._markerReachedSignals
+	for i = 1, #markers do
+		local marker = markers[i]
+		local time = marker.Time
+		if time > to then
+			break
+		end
+		if time > from then
+			local signal = signals[marker.Name]
+			if signal then
+				signal:Fire(marker.Value)
+			end
+		end
+	end
+
+	local keyframes = self._keyframeEvents
+	for i = 1, #keyframes do
+		local keyframe = keyframes[i]
+		local time = keyframe.Time
+		if time > to then
+			break
+		end
+		if time > from then
+			self.KeyframeReached:Fire(keyframe.Name)
+		end
+	end
+end
+
+AnimationTrack.GetPoseAt = function(self: AnimationTrack, t: number): {joints: {[string]: CFrame}, root: CFrame?, camera: CFrame?, fieldOfView: number?}
+	local joints: {[string]: CFrame} = {}
+
+	local indices = self._indices
+	for i, joint in self._joints do
+		joints[joint.Key], indices[i] = sampleTimeline(joint.Timeline, indices[i], t)
+	end
+
+	local root: CFrame? = nil
+	local rootTimeline = self._rootTimeline
+	if rootTimeline then
+		local rootCFrame, rootIndex = sampleTimeline(rootTimeline, self._rootIndex, t)
+		self._rootIndex = rootIndex
+		root = rootCFrame
+	end
+
+	local camera: CFrame?, fieldOfView: number? = nil, nil
+	local cameraTimeline = self._cameraTimeline
+	if cameraTimeline then
+		camera, fieldOfView, self._cameraIndex = sampleCamera(cameraTimeline, self._cameraIndex, t)
+	end
+
+	return {joints = joints, root = root, camera = camera, fieldOfView = fieldOfView}
+end
+
+AnimationTrack._fireMotion = function(self: AnimationTrack)
+	local t = self.TimePosition
+	local base = self.BaseCFrame or self._playBase or CFrame_identity
+
+	local rootTimeline = self._rootTimeline
+	if rootTimeline and self._rootMoves and (self.RootMoved :: any).Tail then
+		local offset, index = sampleTimeline(rootTimeline, self._rootIndex, t)
+		self._rootIndex = index
+		self.RootMoved:Fire(base * offset, offset)
+		if self.Destroyed then
+			return
+		end
+	end
+
+	local cameraTimeline = self._cameraTimeline
+	if cameraTimeline and (self.CameraMoved :: any).Tail then
+		local offset, fieldOfView, index = sampleCamera(cameraTimeline, self._cameraIndex, t)
+		self._cameraIndex = index
+		self.CameraMoved:Fire(base * offset, fieldOfView, offset)
+	end
+end
+
+AnimationTrack._step = function(self: AnimationTrack, dt: number)
+	if self._fadeDuration <= 0 then
+		self.WeightCurrent = self._fadeTarget
+	else
+		self._fadeElapsed += dt
+		local alpha = math_clamp(self._fadeElapsed / self._fadeDuration, 0, 1)
+		self.WeightCurrent = math_lerp(self._fadeStart, self._fadeTarget, alpha)
+		if alpha >= 1 then
+			self.WeightCurrent = self._fadeTarget
+			self._fadeDuration = 0
+		end
+	end
+
+	local speed = self.Speed
+	local length = self.Length
+	local previous = self.TimePosition
+	local current = previous + dt * speed
+	local hasEvents = #self._markers > 0 or #self._keyframeEvents > 0
+	local ended = false
+
+	if speed > 0 and current >= length then
+		if self.Looped and length > 0 then
+			if hasEvents then
+				self:_fireEvents(previous, length)
+			end
+			current %= length
+			if hasEvents then
+				self:_fireEvents(-1, current)
+			end
+			self.TimePosition = current
+			self.DidLoop:Fire()
+		else
+			if hasEvents then
+				self:_fireEvents(previous, length)
+			end
+			self.TimePosition = length
+			ended = true
+		end
+	elseif speed < 0 and current < 0 then
+		if self.Looped and length > 0 then
+			self.TimePosition = current % length
+			self.DidLoop:Fire()
+		else
+			self.TimePosition = 0
+			ended = true
+		end
+	else
+		if hasEvents and speed > 0 then
+			self:_fireEvents(previous, current)
+		end
+		self.TimePosition = current
+	end
+
+	if ended and not self._stopping then
+		self._stopping = true
+		self._fadeStart = self.WeightCurrent
+		self._fadeElapsed = 0
+		self._fadeTarget = 0
+		self._fadeDuration = if self.FadeTime > 0 then self.FadeTime else 0.15
+	end
+
+	if self._stopping and self.WeightCurrent <= 0 then
+		self.IsPlaying = false
+		self._stopping = false
+		self.TimePosition = 0
+		self.Stopped:Fire()
+		self.Ended:Fire()
+	end
+end
+
+AnimationTrack.Play = function(self: AnimationTrack, fadeTime: number?, weight: number?, speed: number?)
+	if self.Destroyed then
+		return
+	end
+
+	local fade = fadeTime or 0.100000001
+	local targetWeight = weight or self.Weight or 1
+
+	self.Weight = targetWeight
+	self.WeightTarget = targetWeight
+	self.Speed = speed or 1
+
+	self._fadeStart = self.WeightCurrent
+	self._fadeElapsed = 0
+	self._fadeTarget = targetWeight
+	self._fadeDuration = fade
+	self._stopping = false
+
+	if fade <= 0 then
+		self.WeightCurrent = targetWeight
+	end
+
+	if not self.IsPlaying then
+		self.IsPlaying = true
+		self.TimePosition = 0
+
+		local animator = self.Animator
+		local rootPart = animator.RootPart
+		self._playBase = if rootPart and not animator._options.ApplyRootMotion then rootPart.CFrame else animator.RootBaseCFrame
+
+		if #self._markers > 0 or #self._keyframeEvents > 0 then
+			self:_fireEvents(-1, 0)
+		end
+
+		self.Animator.AnimationPlayed:Fire(self)
+	end
+end
+
+AnimationTrack.Stop = function(self: AnimationTrack, fadeTime: number?)
+	local fade = fadeTime or 0.100000001
+
+	if not self.IsPlaying then
+		return
+	end
+
+	if fade <= 0 then
+		self.WeightCurrent = 0
+		self._fadeTarget = 0
+		self._fadeDuration = 0
+		self._stopping = false
+		self.IsPlaying = false
+		self.TimePosition = 0
+		self.Stopped:Fire()
+		self.Ended:Fire()
+		return
+	end
+
+	self._fadeStart = self.WeightCurrent
+	self._fadeElapsed = 0
+	self._fadeTarget = 0
+	self._fadeDuration = fade
+	self._stopping = true
+end
+
+AnimationTrack.GetTimePosition = function(self: AnimationTrack): number
+	return self.TimePosition
+end
+
+AnimationTrack.SetTimePosition = function(self: AnimationTrack, t: number)
+	self.TimePosition = math_clamp(t, 0, self.Length)
+end
+
+AnimationTrack.Destroy = function(self: AnimationTrack)
+	if self.Destroyed then
+		return
+	end
+	self.Destroyed = true
+	self:Stop(0)
+
+	self.Ended:Destroy()
+	self.Stopped:Destroy()
+	self.DidLoop:Destroy()
+	self.KeyframeReached:Destroy()
+	self.RootMoved:Destroy()
+	self.CameraMoved:Destroy()
+	for _, signal in self._markerReachedSignals do
+		signal:Destroy()
+	end
+
+	local fields: any = self
+	fields._joints = nil
+	fields._indices = nil
+	fields._motorKeys = nil
+	fields._rootTimeline = nil
+	fields._cameraTimeline = nil
+	fields._markers = nil
+	fields._keyframeEvents = nil
+	fields._keyframeTimes = nil
+	fields._markerReachedSignals = nil
+end
+
+function AnimationTrack.new(animator: Animator, data: AnimationData): AnimationTrack
+	assert(animator, "AnimationTrack: Animator is required")
+	assert(data and (CompiledCache[data] or data.Keyframes), "AnimationTrack: Invalid animation data")
+
+	local self: any = setmetatable({}, AnimationTrack)
+
+	self.Animator = animator
+	self.Name = data.Name or "AnimationTrack"
+	local length: number? = data.Length
+	if not length then
+		const keyframes: {KeyframeData} = data.Keyframes
+		length = keyframes[#keyframes] and keyframes[#keyframes].Time
+	end
+	self.Length = length or 0
+
+	self.IsPlaying = false
+	self.Destroyed = false
+	self.Looped = data.Loop or false
+	self.Speed = 1
+	self.TimePosition = 0
+
+	self.Weight = 1
+	self.WeightTarget = 1
+	self.WeightCurrent = 0
+	self.FadeTime = 0.1
+
+	self.Priority = data.Priority or 0
+	self._sortPriority = 0
+
+	self._fadeStart = 0
+	self._fadeElapsed = 0
+	self._fadeTarget = 0
+	self._fadeDuration = 0
+	self._stopping = false
+
+	const compiled = Compile(data)
+	const count = #compiled.Joints
+	self._joints = compiled.Joints
+	self._indices = table_create(count, 1)
+	self._motorKeys = table_create(count, false)
+	self._motorVersion = -1
+	self._shownTime = -1
+	self._shownWeight = -1
+	self._shownPriority = -1
+	self._rootTimeline = compiled.Root
+	self._rootIndex = 1
+	self._rootMoves = compiled.RootMoves
+	self._cameraTimeline = compiled.Camera
+	self._cameraIndex = 1
+	self._playBase = nil
+	self.BaseCFrame = nil
+	self.Origin = data.Origin
+	self._markers = compiled.Markers
+	self._keyframeEvents = compiled.KeyframeEvents
+	self._keyframeTimes = compiled.KeyframeTimes
+
+	self.Stopped = CreateSignal()
+	self.Ended = CreateSignal()
+	self.DidLoop = CreateSignal()
+	self.KeyframeReached = CreateSignal()
+	self.RootMoved = CreateSignal()
+	self.CameraMoved = CreateSignal()
+	self._markerReachedSignals = {}
+
+	return self :: AnimationTrack
+end
+
+--// Animator //
+local Animator: any = {}
+Animator.__index = Animator
+
+local Animators: {[Instance]: Animator} = setmetatable({}, {__mode = "k"}) :: any
+local AnimationDataCache: {[string]: AnimationData} = {}
+
+local Register = function(Name: string, Sequence: any, CurveSampleRate: number?): AnimationData?
+	assert(type(Name) == "string", "Unable to register Sequence with non-string type")
+
+	local Cache = AnimationDataCache[Name]
+	if Cache then
+		return Cache
+	end
+
+	local Data: AnimationData
+	if typeof(Sequence) == "Instance" then
+		Data = Extract(Name, Sequence, false, CurveSampleRate)
+	else
+		local Deserialized = Unpack(Sequence)
+		if type(Deserialized) ~= "table" or not (CompiledCache[Deserialized] or type(Deserialized.Keyframes) == "table") then
+			return warn("Failed to Import: serialized data is not valid animation data.") :: any
+		end
+		Data = Deserialized
+		Data.Name = Name
+	end
+
+	AnimationDataCache[Name] = Data
+	return Data
+end
+
+local GetAnimationDataWithName = function(name: string): AnimationData?
+	return AnimationDataCache[name]
+end
+
+local trackPartName = function(part: Instance, onRenamed: (string) -> ()): RBXScriptConnection
+	return part:GetPropertyChangedSignal("Name"):Connect(function()
+		onRenamed(part.Name)
+	end)
+end
+
+local GetJointParts = function(joint: any): (Instance?, Instance?)
+	if joint:IsA("Motor6D") then
+		return joint.Part0, joint.Part1
+	elseif joint:IsA("AnimationConstraint") then
+		local attachment0, attachment1 = joint.Attachment0, joint.Attachment1
+		return attachment0 and attachment0.Parent, attachment1 and attachment1.Parent
+	end
+	return nil, nil
+end
+
+local trackJoint = function(
+	joint: any,
+	onSet: (part0Name: string?, part1Name: string, joint: any) -> (),
+	onUnset: (part0Name: string?, part1Name: string) -> ()
+): () -> ()
+	local currentPart0Name: string?, currentPart1Name: string?
+	local nameConnections: {RBXScriptConnection} = {}
+
+	local clearNameConnections = function()
+		for _, connection in nameConnections do
+			connection:Disconnect()
+		end
+		table_clear(nameConnections)
+	end
+
+	local unbind = function()
+		if currentPart1Name then
+			onUnset(currentPart0Name, currentPart1Name)
+			currentPart0Name, currentPart1Name = nil, nil
+		end
+		clearNameConnections()
+	end
+
+	local bind = function(part0: Instance?, part1: Instance?)
+		if not part1 then
+			return
+		end
+
+		currentPart0Name = part0 and part0.Name or nil
+		currentPart1Name = part1.Name
+		onSet(currentPart0Name, part1.Name, joint)
+
+		table_insert(nameConnections, trackPartName(part1, function(newName)
+			onUnset(currentPart0Name, currentPart1Name :: string)
+			currentPart1Name = newName
+			onSet(currentPart0Name, newName, joint)
+		end))
+
+		if part0 then
+			table_insert(nameConnections, trackPartName(part0, function(newName)
+				onUnset(currentPart0Name, currentPart1Name :: string)
+				currentPart0Name = newName
+				onSet(newName, currentPart1Name :: string, joint)
+			end))
+		end
+	end
+
+	local rebind = function()
+		unbind()
+		local part0, part1 = GetJointParts(joint)
+		bind(part0, part1)
+	end
+
+	rebind()
+
+	local structureConnections: {RBXScriptConnection} = {}
+	if joint:IsA("Motor6D") then
+		table_insert(structureConnections, joint:GetPropertyChangedSignal("Part0"):Connect(rebind))
+		table_insert(structureConnections, joint:GetPropertyChangedSignal("Part1"):Connect(rebind))
+	elseif joint:IsA("AnimationConstraint") then
+		table_insert(structureConnections, joint:GetPropertyChangedSignal("Attachment0"):Connect(rebind))
+		table_insert(structureConnections, joint:GetPropertyChangedSignal("Attachment1"):Connect(rebind))
+	end
+
+	return function()
+		for _, connection in structureConnections do
+			connection:Disconnect()
+		end
+		unbind()
+	end
+end
+
+local UsesTransform = function(joint: any): boolean
+	if typeof(joint) == "Instance" then
+		return joint:IsA("Motor6D") or joint:IsA("AnimationConstraint")
+	end
+	return joint.Transform ~= nil
+end
+
+local registerMotor = function(self: Animator, part0Name: string?, part1Name: string, joint: any)
+	local key = JointKey(part0Name, part1Name)
+	self._motors[key] = joint
+	self._motorPart1[key] = part1Name
+
+	local usesTransform = UsesTransform(joint)
+	self._motorUsesTransform[key] = usesTransform
+	if not usesTransform then
+		local ok, restC0 = pcall(function()
+			return joint.C0
+		end)
+		self._motorRestC0[key] = (ok and restC0) or CFrame_identity
+	end
+
+	self._lastPose[key] = nil :: any
+	self._motorVersion += 1
+	table_clear(self._fallbackCache)
+end
+
+local unregisterMotor = function(self: Animator, part0Name: string?, part1Name: string, joint: any)
+	local key = JointKey(part0Name, part1Name)
+	if self._motors[key] == joint then
+		self._motors[key] = nil
+		self._motorPart1[key] = nil
+		self._motorUsesTransform[key] = nil
+		self._motorRestC0[key] = nil
+		self._lastPose[key] = nil :: any
+
+		self._motorVersion += 1
+		table_clear(self._fallbackCache)
+	end
+end
+
+local resolveMotors = function(self: Animator, track: AnimationTrack)
+	local motors, cache = self._motors, self._fallbackCache
+	local motorKeys = track._motorKeys
+	for i, joint in track._joints do
+		local name = joint.Name
+		if motors[joint.Key] ~= nil then
+			motorKeys[i] = joint.Key
+			continue
+		end
+
+		local cached = cache[name]
+		if cached == nil then
+			cached = false
+			local count = 0
+			for motorKey, part1Name in self._motorPart1 do
+				if part1Name == name then
+					count += 1
+					cached = motorKey
+				end
+			end
+			if count ~= 1 then
+				cached = false
+			end
+			cache[name] = cached
+		end
+		motorKeys[i] = cached :: any
+	end
+	track._motorVersion = self._motorVersion
+end
+
+local applyPose = function(self: Animator, pose: {[string]: CFrame}, force: boolean)
+	local motors = self._motors
+	local usesTransform = self._motorUsesTransform
+	local last = self._lastPose
+
+	for key, cframe in pose do
+		if not force and last[key] == cframe then
+			continue
+		end
+		local motor = motors[key]
+		if motor then
+			last[key] = cframe
+			if usesTransform[key] then
+				motor.Transform = cframe
+			else
+				motor.C0 = self._motorRestC0[key] * cframe
+			end
+		end
+	end
+
+	for key in last do
+		if pose[key] == nil then
+			last[key] = nil :: any
+			local motor = motors[key]
+			if usesTransform[key] then
+				motor.Transform = CFrame_identity
+			else
+				motor.C0 = self._motorRestC0[key]
+			end
+		end
+	end
+end
+
+const CONTESTED_STEPS = 60
+local isContested = function(self: Animator): boolean
+	if self._contested > 0 then
+		self._contested -= 1
+		return true
+	end
+
+	local last = self._lastPose
+	local key = self._probeKey
+	if key ~= nil and last[key] == nil then
+		key = nil
+	end
+	if key == nil or not self._recheck then
+		key = next(last, key) or next(last)
+	end
+	self._recheck = false
+	self._probeKey = key
+	if key == nil then
+		return false
+	end
+
+	local expected = last[key]
+	local motor = self._motors[key]
+	local found
+	if self._motorUsesTransform[key] then
+		found = motor.Transform
+	else
+		expected, found = self._motorRestC0[key] * expected, motor.C0
+	end
+	if found == expected or typeof(found) ~= "CFrame" then
+		return false
+	end
+	if vector_magnitude(found.Position - expected.Position) > 1e-3 or vector_magnitude(found.LookVector - expected.LookVector) > 1e-3 or vector_magnitude(found.UpVector - expected.UpVector) > 1e-3 then
+		self._contested = CONTESTED_STEPS
+		self._recheck = true
+		return true
+	end
+	return false
+end
+
+local blendTracks = function(self: Animator, active: {AnimationTrack}, activeCount: number, jointResult: {[string]: CFrame}, appliesRoot: boolean): CFrame?
+	local groupPriority = self._groupPriorityScratch
+	local groupCFrame = self._groupCFrameScratch
+	local groupWeight = self._groupWeightScratch
+	table_clear(groupPriority)
+	table_clear(groupCFrame)
+	table_clear(groupWeight)
+
+	local rootBase = self.RootBaseCFrame
+	local rootResult: CFrame? = nil
+	local rootPriority: number? = nil
+	local rootGroupCFrame: CFrame = rootBase
+	local rootGroupWeight = 0
+
+	for k = 1, activeCount do
+		local track = active[k]
+
+		if track.Destroyed or not track.IsPlaying then
+			continue
+		end
+
+		local weight = track.WeightCurrent
+		if weight <= 0 then
+			continue
+		end
+
+		local priority = track._sortPriority
+		local t = track.TimePosition
+		local motorKeys, indices = track._motorKeys, track._indices
+
+		for i, joint in track._joints do
+			local motorKey = motorKeys[i]
+			if not motorKey then
+				continue
+			end
+
+			local cframe
+			cframe, indices[i] = sampleTimeline(joint.Timeline, indices[i], t)
+
+			local currentPriority = groupPriority[motorKey]
+			if currentPriority == nil then
+				groupPriority[motorKey] = priority
+				groupCFrame[motorKey] = cframe
+				groupWeight[motorKey] = weight
+			elseif currentPriority == priority then
+				local sum = groupWeight[motorKey] + weight
+				groupWeight[motorKey] = sum
+				groupCFrame[motorKey] = Lerp(groupCFrame[motorKey], cframe, weight / sum)
+			else
+				local previousWeight = groupWeight[motorKey]
+				if previousWeight >= 1 then
+					jointResult[motorKey] = groupCFrame[motorKey]
+				else
+					jointResult[motorKey] = Lerp(jointResult[motorKey] or CFrame_identity, groupCFrame[motorKey], previousWeight)
+				end
+				groupPriority[motorKey] = priority
+				groupCFrame[motorKey] = cframe
+				groupWeight[motorKey] = weight
+			end
+		end
+
+		local rootTimeline = track._rootTimeline
+		if appliesRoot and rootTimeline then
+			local rootPose
+			rootPose, track._rootIndex = sampleTimeline(rootTimeline, track._rootIndex, t)
+			rootPose = rootBase * rootPose
+
+			if rootPriority == nil then
+				rootPriority, rootGroupCFrame, rootGroupWeight = priority, rootPose, weight
+			elseif rootPriority == priority then
+				rootGroupWeight += weight
+				rootGroupCFrame = Lerp(rootGroupCFrame, rootPose, weight / rootGroupWeight)
+			else
+				if rootGroupWeight >= 1 then
+					rootResult = rootGroupCFrame
+				else
+					rootResult = Lerp(rootResult or rootBase, rootGroupCFrame, rootGroupWeight)
+				end
+				rootPriority, rootGroupCFrame, rootGroupWeight = priority, rootPose, weight
+			end
+		end
+	end
+
+	for key in groupPriority do
+		local totalWeight = groupWeight[key]
+		if totalWeight >= 1 then
+			jointResult[key] = groupCFrame[key]
+		else
+			jointResult[key] = Lerp(jointResult[key] or CFrame_identity, groupCFrame[key], totalWeight)
+		end
+	end
+	if rootPriority ~= nil then
+		if rootGroupWeight >= 1 then
+			rootResult = rootGroupCFrame
+		else
+			rootResult = Lerp(rootResult or rootBase, rootGroupCFrame, rootGroupWeight)
+		end
+	end
+	return rootResult
+end
+
+local AnimatorCount = 0
+const Settings: {FarDistance: number?} = {FarDistance = nil}
+local framesToSkip = function(self: Animator): number
+	local far = self.FarDistance or Settings.FarDistance
+	local rootPart = self.RootPart
+	if not far or not rootPart or not IsClient then
+		return 0
+	end
+	for _, track in self._tracks do
+		if track.IsPlaying and ((track.RootMoved :: any).Tail or (track.CameraMoved :: any).Tail) then
+			return 0
+		end
+	end
+	local camera = workspace.CurrentCamera
+	if not camera or self._options.ApplyRootMotion then
+		return 0
+	end
+	local distance = vector_magnitude(camera.CFrame.Position - rootPart.Position)
+	return if distance < far then 0 elseif distance < far * 2 then 1 elseif distance < far * 4 then 3 else 7
+end
+
+Animator._step = function(self: Animator, dt: number)
+	self.Stepped:Fire(dt)
+
+	local tracks = self._tracks
+	local active = self._activeScratch
+	table_clear(active)
+	local activeCount = 0
+	local anyPlaying = false
+
+	local i = 1
+	while i <= #tracks do
+		local track = tracks[i]
+		if track.Destroyed then
+			table_remove(tracks, i)
+			continue
+		end
+
+		i += 1
+		if track.IsPlaying then
+			anyPlaying = true
+			track:_step(dt)
+
+			if not track.Destroyed and track.IsPlaying and track.WeightCurrent > 0 then
+				local priority = GetPriorityValue(track.Priority)
+				track._sortPriority = priority
+
+				activeCount += 1
+				local j = activeCount
+				while j > 1 and active[j - 1]._sortPriority > priority do
+					active[j] = active[j - 1]
+					j -= 1
+				end
+				active[j] = track
+			end
+		end
+	end
+
+	if self._destroyed ~= false then
+		return
+	end
+
+	local jointResult = self._jointResultScratch
+	local lastActive = self._lastActive
+	local appliesRoot = self._options.ApplyRootMotion == true and self.RootPart ~= nil
+
+	if not anyPlaying then
+		if self._applied then
+			self._applied = false
+			self._lastActiveCount = 0
+			table_clear(lastActive)
+			table_clear(jointResult)
+			applyPose(self, jointResult, true)
+			if appliesRoot then
+				(self.RootPart :: any).CFrame = self.RootBaseCFrame
+			end
+		end
+		return
+	end
+	self._applied = true
+
+	local motorVersion = self._motorVersion
+	local changed = appliesRoot or activeCount ~= self._lastActiveCount or motorVersion ~= self._lastVersion
+	for k = 1, activeCount do
+		local track = active[k]
+		if
+			lastActive[k] ~= track
+			or track.TimePosition ~= track._shownTime
+			or track.WeightCurrent ~= track._shownWeight
+			or track._sortPriority ~= track._shownPriority
+			or track.Destroyed
+			or not track.IsPlaying
+		then
+			changed = true
+			lastActive[k] = track
+			track._shownTime = track.TimePosition
+			track._shownWeight = track.WeightCurrent
+			track._shownPriority = track._sortPriority
+		end
+	end
+	for k = self._lastActiveCount, activeCount + 1, -1 do
+		lastActive[k] = nil :: any
+	end
+	self._lastActiveCount = activeCount
+	self._lastVersion = motorVersion
+
+	local contested = isContested(self)
+	if changed then
+		table_clear(jointResult)
+		local rootResult: CFrame? = nil
+		local rootBase = self.RootBaseCFrame
+
+		for k = 1, activeCount do
+			local track = active[k]
+			if not track.Destroyed and track._motorVersion ~= motorVersion then
+				resolveMotors(self, track)
+			end
+		end
+
+		if activeCount == 1 then
+			local track = active[1]
+			local weight = track.WeightCurrent
+			if not track.Destroyed and track.IsPlaying and weight > 0 then
+				local t = track.TimePosition
+				local motorKeys, indices = track._motorKeys, track._indices
+				for i, joint in track._joints do
+					local motorKey = motorKeys[i]
+					if motorKey then
+						local cframe
+						cframe, indices[i] = sampleTimeline(joint.Timeline, indices[i], t)
+						jointResult[motorKey] = if weight >= 1 then cframe else Lerp(CFrame_identity, cframe, weight)
+					end
+				end
+
+				local rootTimeline = track._rootTimeline
+				if appliesRoot and rootTimeline then
+					local rootPose
+					rootPose, track._rootIndex = sampleTimeline(rootTimeline, track._rootIndex, t)
+					rootPose = rootBase * rootPose
+					rootResult = if weight >= 1 then rootPose else Lerp(rootBase, rootPose, weight)
+				end
+			end
+		else
+			rootResult = blendTracks(self, active, activeCount, jointResult, appliesRoot)
+		end
+
+		applyPose(self, jointResult, contested)
+		if appliesRoot then
+			(self.RootPart :: any).CFrame = rootResult or rootBase
+		end
+	elseif contested then
+		applyPose(self, jointResult, true)
+	end
+
+	for k = 1, activeCount do
+		local track = active[k]
+		if not track.Destroyed and track.IsPlaying then
+			track:_fireMotion()
+			if self._destroyed ~= false then
+				return
+			end
+		end
+	end
+end
+
+Animator.ResetRootBase = function(self: Animator)
+	self.RootBaseCFrame = if self.RootPart then self.RootPart.CFrame else CFrame_identity
+end
+
+Animator.LoadAnimation = function(self: Animator, animationDataOrName: AnimationData | string): AnimationTrack
+	local data: AnimationData
+	if type(animationDataOrName) == "string" then
+		local found = GetAnimationDataWithName(animationDataOrName)
+		assert(found, `Animator:LoadAnimation: no animation registered under the name "{animationDataOrName}"`)
+		data = found
+	else
+		data = animationDataOrName :: AnimationData
+	end
+
+	local track = AnimationTrack.new(self, data)
+	table_insert(self._tracks, track)
+	return track
+end
+
+Animator.GetTracks = function(self: Animator): {AnimationTrack}
+	local tracks: {AnimationTrack} = {}
+	for _, track in self._tracks do
+		if not track.Destroyed then
+			table_insert(tracks, track)
+		end
+	end
+	return tracks
+end
+
+Animator.GetPlayingAnimationTracks = function(self: Animator): {AnimationTrack}
+	local tracks: {AnimationTrack} = {}
+	for _, track in self._tracks do
+		if track.IsPlaying and not track.Destroyed then
+			table_insert(tracks, track)
+		end
+	end
+	return tracks
+end
+
+Animator.StopAllTracks = function(self: Animator, fadeTime: number?)
+	for _, track in self:GetPlayingAnimationTracks() do
+		track:Stop(fadeTime)
+	end
+end
+
+Animator.new = function(config: AnimatorConfig | Instance): Animator
+	local options: AnimatorConfig
+	if typeof(config) == "Instance" then
+		options = {Rig = config :: Instance}
+	else
+		options = (config or {}) :: AnimatorConfig
+	end
+	local rig = options.Rig
+	local joints = options.Joints
+
+	local isRealRig = rig ~= nil and typeof(rig) == "Instance"
+	assert(rig ~= nil or joints ~= nil, "Animator.new: config.Rig or config.Joints is required")
+
+	if isRealRig then
+		local existing = Animators[rig :: Instance]
+		if existing then
+			return existing
+		end
+	end
+
+	local self: Animator = setmetatable({}, Animator) :: any
+	local fields: any = self
+
+	fields.Rig = rig
+	fields.RootPart = options.RootPart or (isRealRig and ((rig :: any).PrimaryPart or (rig :: Instance):FindFirstChild("HumanoidRootPart"))) or nil
+
+	self.RootBaseCFrame = if self.RootPart then self.RootPart.CFrame else CFrame_identity
+
+	self._options = options
+	self._destroyed = false
+	self._applied = false
+	self._tracks = {}
+	self._motors = {}
+	self._motorPart1 = {}
+	self._motorUsesTransform = {}
+	self._motorRestC0 = {}
+	self._motorVersion = 0
+	self._fallbackCache = {}
+	self._joints = {}
+	self._jointTrackers = {}
+	self._connections = {}
+	self._collection = nil
+
+	fields.FarDistance = options.FarDistance
+	AnimatorCount += 1
+	self._id = AnimatorCount
+	self._skip = 0
+	self._skipRate = 0
+
+	self._lastActive = {}
+	self._lastActiveCount = 0
+	self._lastVersion = -1
+	self._lastPose = {}
+	self._probeKey = nil
+	self._contested = 0
+	self._recheck = false
+
+	self._activeScratch = {}
+	self._jointResultScratch = {}
+	self._groupPriorityScratch = {}
+	self._groupCFrameScratch = {}
+	self._groupWeightScratch = {}
+
+	self.Stepped = CreateSignal()
+	self.AnimationPlayed = CreateSignal()
+
+	local onJointAdded = function(joint: Instance)
+		if self._jointTrackers[joint] then
+			return
+		end
+		self._joints[joint] = true
+		self._jointTrackers[joint] = trackJoint(joint, function(part0Name, part1Name, j)
+			registerMotor(self, part0Name, part1Name, j)
+		end, function(part0Name, part1Name)
+			unregisterMotor(self, part0Name, part1Name, joint)
+		end)
+	end
+
+	local onJointRemoving = function(joint: Instance)
+		local stopTracker = self._jointTrackers[joint]
+		if stopTracker then
+			stopTracker()
+			self._jointTrackers[joint] = nil
+		end
+		self._joints[joint] = nil
+	end
+
+	if isRealRig then
+		local collection = (CollectionService :: any):CreateCollection("Motor6D, AnimationConstraint", rig)
+		collection.OnAdded = onJointAdded
+		collection.OnRemoved = onJointRemoving
+		self._collection = collection
+
+		table_insert(self._connections, (rig :: Instance).Destroying:Connect(function()
+			if not self._destroyed then
+				self:Destroy()
+			end
+		end))
+	end
+
+	if joints then
+		for key, jointObject in joints do
+			local part1Name = key[2]
+			if part1Name then
+				registerMotor(self, key[1], part1Name, jointObject)
+			end
+		end
+	end
+
+	self._lastClock = osclock()
+	self._preanimationConnection = PreAnimation:Connect(function()
+		if self._skip > 0 then
+			self._skip -= 1
+			return
+		end
+
+		local now = osclock()
+		local dt = now - self._lastClock
+		self._lastClock = now
+		self:_step(dt)
+		if self._destroyed ~= false then
+			return
+		end
+
+		local rate = framesToSkip(self)
+		if rate ~= self._skipRate then
+			self._skipRate = rate
+			self._skip = self._id % (rate + 1)
+		else
+			self._skip = rate
+		end
+	end)
+
+	if isRealRig then
+		Animators[rig :: Instance] = self
+	end
+
+	return self
+end
+
+Animator.Destroy = function(self: Animator)
+	assert(self, "Animator not found")
+	assert(not self._destroyed, "Cannot destroy already destroyed Animator")
+	self._destroyed = true
+
+	if self._preanimationConnection then
+		self._preanimationConnection:Disconnect()
+		self._preanimationConnection = nil
+	end
+	for _, connection in self._connections do
+		connection:Disconnect()
+	end
+	if self._collection then
+		self._collection:Destroy()
+		self._collection = nil
+	end
+	for _, stopTracker in self._jointTrackers do
+		stopTracker()
+	end
+	for _, track in self._tracks do
+		track:Destroy()
+	end
+
+	self.Stepped:Destroy()
+	self.AnimationPlayed:Destroy()
+
+	local rig = self.Rig
+	if rig ~= nil and Animators[rig] == self then
+		Animators[rig] = nil
+	end
+
+	table_clear(self._tracks)
+	table_clear(self._joints)
+	table_clear(self._jointTrackers)
+	table_clear(self._connections)
+	table_clear(self._motors)
+	table_clear(self._motorPart1)
+	table_clear(self._motorUsesTransform)
+	table_clear(self._motorRestC0)
+	table_clear(self._lastPose)
+	table_clear(self._lastActive)
+
+	table_clear(self :: any)
+	setmetatable(self :: any, nil)
+end
+
+const Module = {
+	new = Animator.new :: (config: AnimatorConfig | Instance) -> Animator,
+	Register = Register,
+	NewEasing = NewEasing,
+	GetEasing = function(style: string, direction: string?): Ease?
+		return ResolveEase(style, direction or "In")
+	end,
+	FitCurve = FitCurve,
+
+	Pack = Pack,
+	SerializeSequence = function(name: string, sequence: Instance, curveSampleRate: number?): buffer
+		return Pack(Extract(name, sequence, false, curveSampleRate))
+	end,
+
+	Serialize = Serialize,
+	SerializeToString = function(value: any): string
+		return buffer_tostring(Serialize(value))
+	end,
+	Deserialize = Unpack,
+}
+
+return setmetatable(Module, {
+	__index = function(_, key)
+		return if key == "FarDistance" then Settings.FarDistance else nil
+	end,
+	__newindex = function(self, key, value)
+		if key == "FarDistance" then
+			Settings.FarDistance = value
+		else
+			rawset(self, key, value)
+		end
+	end,
+}) :: typeof(Module) & {FarDistance: number?}
