@@ -9,7 +9,6 @@
 	Written by Epicatos :1
 ]=]
 
---// Types
 export type Signal<T...> = {
 	Connect: (self: Signal<T...>, callback: (T...) -> ()) -> Connection,
 	Once: (self: Signal<T...>, callback: (T...) -> ()) -> Connection,
@@ -94,6 +93,8 @@ export type AnimationTrack = {
 
 	RootMoved: Signal<CFrame, CFrame>,
 	CameraMoved: Signal<CFrame, number, CFrame>,
+	AttachCamera: (self: AnimationTrack, part: BasePart?, moves: boolean?) -> (),
+	CameraPart: BasePart?,
 	BaseCFrame: CFrame?,
 	Origin: CFrame?,
 
@@ -128,7 +129,9 @@ export type AnimationTrack = {
 	_rootMoves: boolean,
 	_cameraTimeline: Timeline?,
 	_cameraIndex: number,
-	_playBase: CFrame?,
+	_lastOffset: CFrame,
+	_loops: number,
+	_cameraPartMoves: boolean,
 	_fireMotion: (self: AnimationTrack) -> (),
 	_markers: {MarkerEntry},
 	_keyframeEvents: {KeyframeEntry},
@@ -193,7 +196,6 @@ export type Animator = {
 	_preanimationConnection: RBXScriptConnection?,
 }
 
---// Globals
 const setmetatable = setmetatable
 const tostring = tostring
 const assert = assert
@@ -243,22 +245,27 @@ const buffer_readf32 = buffer.readf32
 const buffer_readf64 = buffer.readf64
 const buffer_readstring = buffer.readstring
 
-const vector_magnitude = vector.magnitude
 const CFrame_new = CFrame.new
 const CFrame_identity = CFrame.identity
 const vector_create = vector.create
 const Color3_new = Color3.new
 
-const SerializationService = game:GetService("SerializationService")
-const EncodingService = game:GetService("EncodingService")
 const CollectionService = game:GetService("CollectionService")
 const RunService = game:GetService("RunService")
 const PreAnimation = RunService.PreAnimation
 const IsClient = RunService:IsClient()
 
+const GetService = function(name: string): any
+	local ok, service = pcall(function()
+		return (game :: any):GetService(name)
+	end)
+	return if ok then service else nil
+end
+const SerializationService = GetService("SerializationService")
+const EncodingService = GetService("EncodingService")
+
 const Lerp = CFrame_identity.Lerp
 
---// Signal
 local threads: {thread} = {}
 
 local reusableThreadCall = function(callback: (...any) -> (), thread: thread, ...: any)
@@ -403,7 +410,6 @@ const CreateSignal = function(): any
 	return setmetatable({}, Signal)
 end
 
---// Binary Format
 const TYPE_NIL = 0
 const TYPE_FALSE = 1
 const TYPE_TRUE = 2
@@ -421,7 +427,6 @@ const TYPE_ARRAY = 13
 const TYPE_SMALLINT = 14
 const TYPE_STRING_AGAIN = 15
 
---// Deserializer
 local Reader: any = {}
 Reader.__index = Reader
 
@@ -548,7 +553,6 @@ const Deserialize = function(buf: buffer | string): any
 	return DeserializeValue(R)
 end
 
---// Serializer
 local Writer: any = {}
 Writer.__index = Writer
 
@@ -727,7 +731,6 @@ const Serialize = function(value: any): buffer
 	return result
 end
 
---// Keyframe Extractor
 const AnimationPriority = Enum.AnimationPriority
 
 const GetPriorityValue = function(priority: any): number
@@ -920,7 +923,6 @@ const Extract = function(Name: string, Sequence: any, IncludeMetadata: boolean?,
 	return AnimationData
 end
 
---// Easing Functions
 const Linear: Ease = function(T: number): number
 	return T
 end
@@ -1007,18 +1009,15 @@ const RevBack: Ease = function(T: number): number
 	return 1 - (math_sin(T*HALF_PI) + (math_sin(T*PI)*(math_cos(T*PI) + 1)/2))
 end
 
--- @specs https://material.io/guidelines/motion/duration-easing.html#duration-easing-natural-easing-curves
 const Sharp = Bezier(0.4, 0, 0.6, 1)
-const Standard = Bezier(0.4, 0, 0.2, 1) -- used for moving.
-const Acceleration = Bezier(0.4, 0, 1, 1) -- used for exiting.
-const Deceleration = Bezier(0, 0, 0.2, 1) -- used for entering.
+const Standard = Bezier(0.4, 0, 0.2, 1)
+const Acceleration = Bezier(0.4, 0, 1, 1)
+const Deceleration = Bezier(0, 0, 0.2, 1)
 
--- @specs https://developer.microsoft.com/en-us/fabric#/styles/web/motion#basic-animations
-const FabricStandard = Bezier(0.8, 0, 0.2, 1) -- used for moving.
-const FabricAccelerate = Bezier(0.9, 0.1, 1, 0.2) -- used for exiting.
-const FabricDecelerate = Bezier(0.1, 0.9, 0.2, 1) -- used for entering.
+const FabricStandard = Bezier(0.8, 0, 0.2, 1)
+const FabricAccelerate = Bezier(0.9, 0.1, 1, 0.2)
+const FabricDecelerate = Bezier(0.1, 0.9, 0.2, 1)
 
--- @specs https://docs.microsoft.com/en-us/windows/uwp/design/motion/timing-and-easing
 const UWPAccelerate = Bezier(0.7, 0, 1, 0.5)
 
 const StandardProductive = Bezier(0.2, 0, 0.38, 0.9)
@@ -1030,7 +1029,6 @@ const EntranceExpressive = Bezier(0, 0, 0.3, 1)
 const ExitProductive = Bezier(0.2, 0, 1, 0.9)
 const ExitExpressive = Bezier(0.4, 0.14, 1, 1)
 
--- @specs https://design.firefox.com/photon/motion/duration-and-easing.html
 const MozillaCurve = Bezier(0.07, 0.95, 0, 1)
 
 const Smooth: Ease = function(T: number): number
@@ -1082,7 +1080,6 @@ const Same = function(f: Ease): EasingSet
 	return {In = f, Out = f, InOut = f, OutIn = f}
 end
 
--- TweenService's elastic
 local OutElastic = function(T: number): number
 	if T <= 0 then
 		return 0
@@ -1434,7 +1431,6 @@ const NewEasing = function(Name: string, Points: {{number}}): EasingSet
 	return EasingTable
 end
 
---// Bezier
 const MakeBezier = function(x1: number, y1: number, x2: number, y2: number): Ease
 	local cx, cy = 3 * x1, 3 * y1
 	local bx, by = 3 * (x2 - x1) - cx, 3 * (y2 - y1) - cy
@@ -1580,7 +1576,6 @@ const ResolveEase = function(style: string, direction: string, curves: {[string]
 	return if set then (set :: any)[direction] else nil
 end
 
---// Timeline sampling
 local findIndex = function(times: {number}, count: number, cached: number, t: number): number
 	if t >= times[count] then
 		return count
@@ -1642,7 +1637,6 @@ local sampleCamera = function(timeline: Timeline, cached: number, t: number): (C
 	return Lerp(cframes[index], cframes[index + 1], alpha), math_lerp(fields[index], fields[index + 1], alpha), index
 end
 
---// Compile
 const NewTimeline = function(): Timeline
 	return {Count = 0, Times = {}, CFrames = {}, Eases = {}}
 end
@@ -1828,7 +1822,6 @@ const Compile = function(data: AnimationData): Compiled
 	return made
 end
 
---// Packed animations
 const PACK_VERSION = 4
 const TURN_SCALE = 32767 / math_pi
 const FLAG_TURN_KEYS, FLAG_TURN_SAME = 1, 2
@@ -2037,7 +2030,7 @@ const ReadColumn = function(high: any, low: any, count: number): {number}
 end
 
 const Difference = function(a: CFrame, b: CFrame): number
-	return math_max(vector_magnitude(a.Position - b.Position), vector_magnitude(a.LookVector - b.LookVector), vector_magnitude(a.UpVector - b.UpVector))
+	return math_max((a.Position - b.Position).Magnitude, (a.LookVector - b.LookVector).Magnitude, (a.UpVector - b.UpVector).Magnitude)
 end
 type PackKey = {Time: number, CFrame: CFrame, Ease: string, Field: number?}
 const Thin = function(keys: {PackKey}, tolerance: number): {PackKey}
@@ -2659,7 +2652,6 @@ const Unpack = function(input: buffer | string): any
 	return Deserialize(bytes)
 end
 
---// AnimationTrack //
 local AnimationTrack: any = {}
 AnimationTrack.__index = AnimationTrack
 
@@ -2756,17 +2748,47 @@ AnimationTrack.GetPoseAt = function(self: AnimationTrack, t: number): {joints: {
 	return {joints = joints, root = root, camera = camera, fieldOfView = fieldOfView}
 end
 
+AnimationTrack.AttachCamera = function(self: AnimationTrack, part: BasePart?, moves: boolean?)
+	local rig = self.Animator.Rig
+	self.CameraPart = part
+	self._cameraPartMoves = if moves ~= nil then moves else part ~= nil and rig ~= nil and part:IsDescendantOf(rig)
+end
+
 AnimationTrack._fireMotion = function(self: AnimationTrack)
 	local t = self.TimePosition
-	local base = self.BaseCFrame or self._playBase or CFrame_identity
+	local rootTimeline = if self._rootMoves then self._rootTimeline else nil
+	local loops = self._loops
+	self._loops = 0
 
-	local rootTimeline = self._rootTimeline
-	if rootTimeline and self._rootMoves and (self.RootMoved :: any).Tail then
-		local offset, index = sampleTimeline(rootTimeline, self._rootIndex, t)
+	local rootOffset: CFrame = CFrame_identity
+	if rootTimeline and ((self.RootMoved :: any).Tail or (self.CameraMoved :: any).Tail) then
+		local index
+		rootOffset, index = sampleTimeline(rootTimeline, self._rootIndex, t)
 		self._rootIndex = index
-		self.RootMoved:Fire(base * offset, offset)
-		if self.Destroyed then
-			return
+
+		local last = self._lastOffset
+		self._lastOffset = rootOffset
+		if (self.RootMoved :: any).Tail and (rootOffset ~= last or loops ~= 0) then
+			local step
+			if loops == 0 then
+				step = last:Inverse() * rootOffset
+			else
+				local first, final = sampleTimeline(rootTimeline, 1, 0), sampleTimeline(rootTimeline, 1, self.Length)
+				if loops < 0 then
+					first, final = final, first
+				end
+				step = last:Inverse() * final
+				for _ = 2, math_abs(loops) do
+					step *= first:Inverse() * final
+				end
+				step *= first:Inverse() * rootOffset
+			end
+			if step ~= CFrame_identity then
+				self.RootMoved:Fire(step, rootOffset)
+				if self.Destroyed then
+					return
+				end
+			end
 		end
 	end
 
@@ -2774,7 +2796,24 @@ AnimationTrack._fireMotion = function(self: AnimationTrack)
 	if cameraTimeline and (self.CameraMoved :: any).Tail then
 		local offset, fieldOfView, index = sampleCamera(cameraTimeline, self._cameraIndex, t)
 		self._cameraIndex = index
-		self.CameraMoved:Fire(base * offset, fieldOfView, offset)
+
+		local base = self.BaseCFrame
+		if not base then
+			local animator = self.Animator
+			local part = self.CameraPart
+			if part then
+				base = part.CFrame
+				if self._cameraPartMoves then
+					offset = rootOffset:Inverse() * offset
+				end
+			elseif animator.RootPart and not animator._options.ApplyRootMotion then
+				base = (animator.RootPart :: BasePart).CFrame
+				offset = rootOffset:Inverse() * offset
+			else
+				base = animator.RootBaseCFrame
+			end
+		end
+		self.CameraMoved:Fire((base :: CFrame) * offset, fieldOfView, offset)
 	end
 end
 
@@ -2803,6 +2842,7 @@ AnimationTrack._step = function(self: AnimationTrack, dt: number)
 			if hasEvents then
 				self:_fireEvents(previous, length)
 			end
+			self._loops += current // length
 			current %= length
 			if hasEvents then
 				self:_fireEvents(-1, current)
@@ -2818,6 +2858,7 @@ AnimationTrack._step = function(self: AnimationTrack, dt: number)
 		end
 	elseif speed < 0 and current < 0 then
 		if self.Looped and length > 0 then
+			self._loops += current // length
 			self.TimePosition = current % length
 			self.DidLoop:Fire()
 		else
@@ -2874,9 +2915,8 @@ AnimationTrack.Play = function(self: AnimationTrack, fadeTime: number?, weight: 
 		self.IsPlaying = true
 		self.TimePosition = 0
 
-		local animator = self.Animator
-		local rootPart = animator.RootPart
-		self._playBase = if rootPart and not animator._options.ApplyRootMotion then rootPart.CFrame else animator.RootBaseCFrame
+		self._loops = 0
+		self._lastOffset = if self._rootTimeline then (sampleTimeline(self._rootTimeline, 1, 0)) else CFrame_identity
 
 		if #self._markers > 0 or #self._keyframeEvents > 0 then
 			self:_fireEvents(-1, 0)
@@ -2998,7 +3038,10 @@ function AnimationTrack.new(animator: Animator, data: AnimationData): AnimationT
 	self._rootMoves = compiled.RootMoves
 	self._cameraTimeline = compiled.Camera
 	self._cameraIndex = 1
-	self._playBase = nil
+	self._lastOffset = CFrame_identity
+	self._loops = 0
+	self._cameraPartMoves = false
+	self.CameraPart = nil
 	self.BaseCFrame = nil
 	self.Origin = data.Origin
 	self._markers = compiled.Markers
@@ -3016,7 +3059,6 @@ function AnimationTrack.new(animator: Animator, data: AnimationData): AnimationT
 	return self :: AnimationTrack
 end
 
---// Animator //
 local Animator: any = {}
 Animator.__index = Animator
 
@@ -3274,7 +3316,8 @@ local isContested = function(self: Animator): boolean
 	if found == expected or typeof(found) ~= "CFrame" then
 		return false
 	end
-	if vector_magnitude(found.Position - expected.Position) > 1e-3 or vector_magnitude(found.LookVector - expected.LookVector) > 1e-3 or vector_magnitude(found.UpVector - expected.UpVector) > 1e-3 then
+	if (found.Position - expected.Position).Magnitude > 1e-3 or (found.LookVector - expected.LookVector).Magnitude > 1e-3
+		or (found.UpVector - expected.UpVector).Magnitude > 1e-3 then
 		self._contested = CONTESTED_STEPS
 		self._recheck = true
 		return true
@@ -3400,7 +3443,7 @@ local framesToSkip = function(self: Animator): number
 	if not camera or self._options.ApplyRootMotion then
 		return 0
 	end
-	local distance = vector_magnitude(camera.CFrame.Position - rootPart.Position)
+	local distance = (camera.CFrame.Position - rootPart.Position).Magnitude
 	return if distance < far then 0 elseif distance < far * 2 then 1 elseif distance < far * 4 then 3 else 7
 end
 
