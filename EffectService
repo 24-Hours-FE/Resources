@@ -9,7 +9,8 @@ local Settings={
 	Active=true,
 	Limit=500,
 	PoolLimit=400,
-	TextureType="Surface"
+	TextureType="Surface",
+	Quality=1
 }
 
 local cloneref=cloneref or function(...) return ... end
@@ -808,6 +809,12 @@ local TypeLerpers={
 			Values[i],Envelopes[i]=Value,Envelope
 			ValueDeltas[i],EnvelopeDeltas[i]=mlerp(A.Value,B.Value,P)-Value,mlerp(A.Envelope,B.Envelope,P)-Envelope
 		end
+		if Count==2 and Values[1]==Values[2] and ValueDeltas[1]==ValueDeltas[2] and Envelopes[1]==0 and Envelopes[2]==0 and EnvelopeDeltas[1]==0 and EnvelopeDeltas[2]==0 then
+			local Value,Delta=Values[1],ValueDeltas[1]
+			return function(Alpha)
+				return ns(Value+Delta*Alpha)
+			end
+		end
 		return function(Alpha)
 			for i=1,Count do
 				Keypoints[i]=nsk(Times[i],Values[i]+ValueDeltas[i]*Alpha,max(Envelopes[i]+EnvelopeDeltas[i]*Alpha,0))
@@ -825,6 +832,12 @@ local TypeLerpers={
 			local Color=Color3LerpFunction(A.Value,B.Value,P)
 			A,B,P=KeysAround(Keys1,Times[i])
 			Lerps[i]=Color3Lerp(Color,Color3LerpFunction(A.Value,B.Value,P))
+		end
+		if Count==2 and Keys0[1].Value==Keys0[#Keys0].Value and Keys1[1].Value==Keys1[#Keys1].Value then
+			local Lerp=Lerps[1]
+			return function(Alpha)
+				return cs(Lerp(Alpha))
+			end
 		end
 		return function(Alpha)
 			for i=1,Count do
@@ -1074,6 +1087,10 @@ SimplePooler.Get=function(self,Name,Template,Container)
 end
 SimplePooler.Send=function(self,Object)
 	local Part=Object.Part
+	if Object.Given and Object.Given.Dropped then
+		Destroy(Part)
+		return
+	end
 	local Pool=PoolObjects[Object.Pool]
 	if not Pool then
 		Pool={}
@@ -1110,6 +1127,10 @@ SimplePooler.Send=function(self,Object)
 	end
 	if Object.Light then
 		Object.Light.Enabled=false
+	end
+	if Object.Highlight then
+		Object.Highlight.Enabled=false
+		Object.Highlight.Parent=nil
 	end
 	Pool[#Pool+1]=Object
 end
@@ -1254,7 +1275,7 @@ local ReadTrack=function(Name,Value,Convert,Ease,Index,Legacy)
 		Value=tclone(Value)
 		tsort(Value,ByFirst)
 	end
-	local Times,Lerpers,Eases,Moves={},{},{},false
+	local Times,Lerpers,Eases,Holds,Moves={},{},{},{},false
 	local First=Convert(if Keyed then Value[1][2] else Value[1])
 	local Before=First
 	Times[1]=Keyed and Value[1][1] or 0
@@ -1264,11 +1285,12 @@ local ReadTrack=function(Name,Value,Convert,Ease,Index,Legacy)
 		Times[i]=Keyed and Key[1] or (i-1)/(Count-1)
 		Lerpers[i-1]=(Legacy and typeof(Now)=="Color3" and TypeLerpers.LegacyColor3 or GetLerper)(Before,Now)
 		Eases[i-1]=Keyed and Key[3] and ReadEase(Key[4] and {Key[3],Key[4]} or Key[3]) or false
+		Holds[i-1]=Now==Before
 		Moves=Moves or Now~=Before
 		Before=Now
 	end
 	Reading=nil
-	return {First=First,Moves=Moves,Index=1,Last=Count-1,Times=Times,Lerpers=Lerpers,Eases=Eases,Ease=not Keyed and Ease,Keyed=Keyed}
+	return {First=First,Moves=Moves,Index=1,Last=Count-1,Times=Times,Lerpers=Lerpers,Eases=Eases,Holds=Holds,Ease=not Keyed and Ease,Keyed=Keyed}
 end
 local EaseOf=function(Data,Name,Default)
 	local Ease=Data.Ease
@@ -1302,7 +1324,15 @@ local ValueAt=function(Track,Time)
 		Alpha=clamp(Alpha,0,1)
 	end
 	Ease=Track.Eases[i]
-	return Track.Lerpers[i](Ease and Ease(Alpha) or Alpha)
+	if Ease then
+		Alpha=Ease(Alpha)
+	end
+	if Track.Was==i and (Track.Alpha==Alpha or Track.Holds[i]) then
+		return Track.Now,true
+	end
+	local Value=Track.Lerpers[i](Alpha)
+	Track.Was,Track.Alpha,Track.Now=i,Alpha,Value
+	return Value,false
 end
 
 local FindPlace=function(Where)
@@ -1372,16 +1402,16 @@ Handle.Disconnect=Handle.Stop
 --// Options
 local Options
 do
-	local Common="Time Color EndColor Transparency EndTransparency Ease Delay Count Every Folder Done Group "
-	local Motion="Follow To Reverse Repeat Offset Turn Scatter Spin Move Velocity Spread Gravity Acceleration Drag Look Wobble WobbleSpeed Pivot Size EndSize Texture Glow EndGlow Properties EndProperties "
+	local Common="Time Color EndColor Transparency EndTransparency Ease Delay Count Every Folder Done Group Always "
+	local Motion="Follow To Arc Reverse Repeat Offset Turn Scatter Spin Move Velocity Spread Gravity Acceleration Drag Look Wobble WobbleSpeed Pivot Size EndSize Texture Glow EndGlow Properties EndProperties "
 	Options={
-		Part=Common..Motion.."Scale Material Reflectance GlowColor EndGlowColor Light EndLight LightRange LegacyLerp TextureType Flipbook FlipbookFPS Frame Ghosts GhostTime Trail TrailWidth TrailColor Stretch Bounce Times",
+		Part=Common..Motion.."Scale Material Reflectance GlowColor EndGlowColor Light EndLight LightRange LegacyLerp TextureType Flipbook FlipbookFPS Frame Ghosts GhostTime Trail TrailWidth TrailColor Stretch Bounce Times Highlight EndHighlight HighlightTransparency EndHighlightTransparency HighlightOnTop Outline EndOutline OutlineTransparency EndOutlineTransparency",
 		Slash=Common..Motion.."Width EndWidth Curve EndCurve Brightness Core CoreWidth Taper Ghosts GhostTime Sparks Dust",
 		Bolt=Common.."Segments Width EndWidth Bend Core Glow Branches Flicker Strike Impact",
 		Lightning=Common.."Core Glow Branches Sparks Segments Width Bend Curve Speed Steady Repeat Shape Seed MinRadius MaxRadius Frequency MinThickness MaxThickness MinTransparency MaxTransparency PulseLength FadeLength ContractFrom ColorSpeed",
 		Rocks=Common.."Radius Rings Size Style Solid Ignore Direction Params Radii Rise Wave Sink Dust Chunks",
 		Dust=Common.."Radius Size Speed Texture",
-		Keyframe="Time Ease Delay Count Every Done Group Repeat Reverse"
+		Keyframe="Time Ease Delay Count Every Done Group Always Repeat Reverse"
 	}
 	for Kind,Names in next,Options do
 		local Set={}
@@ -1473,9 +1503,57 @@ local Begin=function(Handle,Kind,Make,Index)
 		Reading=nil
 	end
 end
+Internal.Auto=1
+Internal.Quality=function(Data)
+	local Quality=Settings.Quality
+	return Data and Data.Always and 1 or Quality=="Auto" and Internal.Auto or clamp(tonumber(Quality) or 1,0.1,1)
+end
+Internal.Less=function(Count,Data,Least)
+	local Quality=Internal.Quality(Data)
+	return Quality<1 and Count>Least and max(floor(Count*Quality+0.5),Least) or Count
+end
+Internal.Watch=function(Now)
+	local Passed=Now-(Internal.Before or Now)
+	Internal.Before=Now
+	if Settings.Quality~="Auto" or Passed<=0 or Passed>1 then return end
+	Internal.Frame=(Internal.Frame or 1/60)*0.95+Passed*0.05
+	Internal.Auto+=clamp(clamp((1/Internal.Frame-15)/30,0.25,1)-Internal.Auto,-0.5*Passed,0.1*Passed)
+end
+Internal.IndexOf=function(i,Count,Whole)
+	return Count==Whole and i or floor((i-1)*Whole/Count)+1
+end
+Internal.Unqueue=function(i)
+	local Item,Last=Queue[i],#Queue
+	Item.Gone=true
+	Queue[i]=Queue[Last]
+	Queue[Last]=nil
+end
+Internal.StepQueue=function(i,Now)
+	local Item=Queue[i]
+	while Item and not Item.Gone do
+		local New,Left,Count,Whole=Item[2],Item[5],Item[6],Item[7]
+		if New.Stopped then
+			Internal.Unqueue(i)
+			for _=Left,Count do
+				LetGo(New)
+			end
+			return
+		elseif Now<Item[1] then
+			return
+		end
+		if Left>=Count then
+			Internal.Unqueue(i)
+		else
+			Item[5]=Left+1
+			Item[1]=Item[8]+Item[9]*(Internal.IndexOf(Left+1,Count,Whole)-1)
+		end
+		spawn(Begin,New,Item[3],Item[4],Internal.IndexOf(Left,Count,Whole))
+	end
+end
 local Run=function(Kind,Data,Make,Count,Loads)
 	CheckOptions(Kind,Data)
-	Count=max(floor(Count or Data.Count or 1),1)
+	local Whole=max(floor(Count or Data.Count or 1),1)
+	Count=Internal.Less(Whole,Data,3)
 	local Every,Delay=Data.Every or 0,Data.Delay or 0
 	local New=Data.Group
 	if New and New.Playing then
@@ -1484,10 +1562,12 @@ local Run=function(Kind,Data,Make,Count,Loads)
 		New=setmetatable({Playing=true,Left=Count,Done=Data.Done},Handle)
 	end
 	local Now=osclock()
-	for Index=1,Count do
+	for i=1,Count do
+		local Index=Internal.IndexOf(i,Count,Whole)
 		local Later=Delay+Every*(Index-1)
 		if Later>0 then
-			Queue[#Queue+1]={Now+Later,New,Kind,Make,Index}
+			Queue[#Queue+1]={Now+Later,New,Kind,Make,i,Count,Whole,Now+Delay,Every}
+			break
 		elseif Loads then
 			spawn(Begin,New,Kind,Make,Index)
 		else
@@ -1550,6 +1630,75 @@ local FindReference=function(Name)
 	References[Name]=Reference
 	return Reference
 end
+
+Internal.Given,Internal.Plain,Internal.Order={},{},{}
+Internal.Drop=function(Found)
+	Found.Dropped=true
+	Found.From[Found.Source]=nil
+	for Name,Pool in next,PoolObjects do
+		if Name==Found.Name or ssub(Name,1,#Found.Name+1)==`{Found.Name}/` then
+			for _,Object in next,Pool do
+				Destroy(Object.Part)
+			end
+			PoolObjects[Name]=nil
+		end
+	end
+	Destroy(Found.Template)
+end
+Internal.IsMesh=function(What,At)
+	return typeof(What)=="Instance" and At~=nil and type(At)~="table"
+end
+Internal.FromInstance=function(What,Plain)
+	local Part=IsA(What,"BasePart") and What or IsA(What,"Model") and What.PrimaryPart or FindFirstChild(What,"Handle") or What:FindFirstChildWhichIsA("BasePart",true)
+	if not (Part and IsA(Part,"BasePart")) or Part==Terrain then
+		return error(`there's no mesh in "{What.Name}"`,0)
+	end
+	local From=Plain and Internal.Plain or Internal.Given
+	local Look=IsA(Part,"MeshPart") and Part.MeshId..Part.TextureID or ""
+	local Found=From[Part]
+	if Found and Found.Look==Look then
+		local Template=Found.Template
+		Template.Size,Template.Color,Template.Material,Template.Reflectance=Part.Size,Part.Color,Part.Material,Part.Reflectance
+		return Found
+	elseif Found then
+		tremove(Internal.Order,table.find(Internal.Order,Found))
+		Internal.Drop(Found)
+	end
+	local Could=Part.Archivable
+	Part.Archivable=true
+	local Template=Clone(Part)
+	Part.Archivable=Could
+	for _,Child in next,GetDescendants(Template) do
+		if IsA(Child,"JointInstance") or IsA(Child,"WeldConstraint") or IsA(Child,"NoCollisionConstraint") or IsA(Child,"Constraint") or IsA(Child,"BodyMover") or IsA(Child,"LuaSourceContainer") or IsA(Child,"BasePart") or IsA(Child,"TouchTransmitter") then
+			Destroy(Child)
+		elseif Plain then
+			if IsA(Child,"SpecialMesh") then
+				Child.TextureId=""
+			elseif not IsA(Child,"DataModelMesh") then
+				Destroy(Child)
+			end
+		end
+	end
+	if Plain and IsA(Template,"MeshPart") then
+		Template.TextureID=""
+	end
+	Internal.Meshes=(Internal.Meshes or 0)+1
+	Found={Source=Part,From=From,Template=Template,Look=Look,Name=`#{Internal.Meshes}`}
+	From[Part]=Found
+	tinsert(Internal.Order,Found)
+	if #Internal.Order>150 then
+		Internal.Drop(tremove(Internal.Order,1))
+	end
+	return Found
+end
+MainMaid:GiveTask(function()
+	for _,Found in next,Internal.Order do
+		Destroy(Found.Template)
+	end
+	tclear(Internal.Order)
+	tclear(Internal.Given)
+	tclear(Internal.Plain)
+end)
 
 local EditableImages={}
 local LoadImage,ApplyTexture,LoadFrames,ReadFlipbook,ShowFrame
@@ -1838,9 +1987,11 @@ end
 local AddTrack=function(Effect,Target,Property,Name,Value,Convert,Ease,Index,Legacy)
 	local Track=ReadTrack(Name,Value,Convert,Ease,Index,Legacy)
 	Target[Property]=Track.First
+	local New={Target,Property,Track}
 	if Track.Moves then
-		tinsert(Effect.Tracks,{Target,Property,Track})
+		tinsert(Effect.Tracks,New)
 	end
+	return New
 end
 local Restore=function(Object,Target,Default)
 	local Touched=Object.Touched
@@ -1895,6 +2046,12 @@ local ReadMotion=function(Effect,Object,Place,Data,Index)
 	Effect.Base=Base
 	if Data.To then
 		Effect.To,Effect.ToEase=FindPlace(Option(Data.To,Index)),EaseOf(Data,"To",Slower)
+		local Arc=Option(Data.Arc,Index)
+		if Arc then
+			Effect.Arc=(typeof(Arc)=="Vector3" or type(Arc)=="table") and ToVector(Arc) or v3_010*ToNumber(Arc)
+		end
+	elseif Data.Arc then
+		WarnOnce("FX: Arc needs To,it bends the way there")
 	end
 	if Data.Move then
 		local Move=ReadTrack("Move",Data.Move,ToCFrame,EaseOf(Data,"Move",Slower),Index)
@@ -1972,15 +2129,31 @@ local MotionAt=function(self,Time,Elapsed)
 	local Way
 	local To=self.To
 	if To then
-		local Goal=PlaceNow(To)
-		if self.Follow then
-			Goal=self.Follow.CFrame:ToObjectSpace(Goal)
+		local Goal,Bend=self.Goal,self.Bend
+		if Goal then
+			Way=self.Way
+		else
+			Goal=PlaceNow(To)
+			if self.Follow then
+				Goal=self.Follow.CFrame:ToObjectSpace(Goal)
+			end
+			if not To.Turns then
+				Goal=CFrame.Rotation+Goal.Position
+			end
+			Way=Goal.Position-CFrame.Position
+			local Arc=self.Arc
+			local Long=Arc and vmagnitude(Way) or 0
+			Bend=Long>1e-3 and cfl(v3_0,Way,abs(Way.Y)>Long*0.999 and v3(1,0,0) or v3_010):VectorToWorldSpace(Arc) or nil
+			if not (To.Part or To.Attachment or self.Follow) then
+				self.Goal,self.Way,self.Bend=Goal,Way,Bend
+			end
 		end
-		if not To.Turns then
-			Goal=CFrame.Rotation+Goal.Position
+		local Done=self.ToEase(Time)
+		CFrame=To.Turns and CFrame:Lerp(Goal,Done) or CFrame+Way*Done
+		if Bend then
+			CFrame+=Bend*(4*Done*(1-Done))
+			Way+=Bend*(4-8*Done)
 		end
-		Way=Goal.Position-CFrame.Position
-		CFrame=CFrame:Lerp(Goal,self.ToEase(Time))
 	end
 	if self.Move then
 		CFrame*=ValueAt(self.Move,Time)
@@ -2059,6 +2232,9 @@ local UpdateObject=function(self,Now)
 			if self.Light then
 				self.Light.Enabled=true
 			end
+			if self.Highlight then
+				self.Highlight.Enabled=true
+			end
 		end
 	elseif self.Trail then
 		self.Trail:Clear()
@@ -2072,7 +2248,16 @@ local UpdateObject=function(self,Now)
 	local Tracks=self.Tracks
 	for i=1,#Tracks do
 		local Track=Tracks[i]
-		Track[1][Track[2]]=ValueAt(Track[3],Time)
+		local Value,Same=ValueAt(Track[3],Time)
+		if not Same then
+			local Property,Others=Track[2],Track[4]
+			Track[1][Property]=Value
+			if Others then
+				for k=1,#Others do
+					Others[k][Property]=Value
+				end
+			end
+		end
 	end
 	local Live=self.Live
 	if Live then
@@ -2094,12 +2279,16 @@ local UpdateObject=function(self,Now)
 	if Length then
 		local Reach=TrackNow(Length,Time)
 		local Curve=self.Curve and TrackNow(self.Curve,Time) or Reach*1.33130557
+		local Same=Reach==self.Reach and Curve==self.Bow
 		self.Reach,self.Bow=Reach,Curve
-		Object.A0.Position,Object.A1.Position=v3_001*Reach,v3_001*-Reach
-		if self.Taper then
-			Object.Middle.Position=v3(Curve*0.75,0,0)
+		if not Same then
+			Object.A0.Position,Object.A1.Position=v3_001*Reach,v3_001*-Reach
+			if self.Taper then
+				Object.Middle.Position=v3(Curve*0.75,0,0)
+			end
 		end
 		for _,Each in next,self.Beams do
+			if Same then break end
 			local Beam,Half=Each[1],Each[2]
 			if Half==1 then
 				Beam.CurveSize0,Beam.CurveSize1=Curve/2,Reach/2
@@ -2143,26 +2332,30 @@ local Using=function(Object,Make)
 end
 
 FX.Part=function(self,Name,At,Data)
-	if type(Name)~="string" then
+	if type(Name)~="string" and not Internal.IsMesh(Name,At) then
 		Name,At,Data="Ball",Name,At
 	end
-	Data=Clean(Data)
+	return Internal.Play(Name,At,Clean(Data))
+end
+Internal.Play=function(What,At,Data,Plain)
 	local Book=ReadFlipbook(Data.Texture,Data.Flipbook)
 	local Wanted=Book and Book.Key or ToTexture(Data.Texture)
 	local AsDecal=Wanted and slower(tostring(Data.TextureType or Settings.TextureType))=="decal"
 	return Run("Part",Data,function(Index,Handle)
-		local Place,Reference=FindPlace(Option(At,Index)),FindReference(Name)
+		local Given=type(What)~="string" and Internal.FromInstance(What,Plain) or nil
+		local Name=Given and Given.Name or What
+		local Place,Reference=FindPlace(Option(At,Index)),Given and Given.Template or FindReference(Name)
 		local Texture=Wanted
 		if Texture and not IsA(Reference,"MeshPart") then
 			Texture=nil
-			WarnOnce(`FX:Part: "{Name}" isn't a MeshPart,so it can't have a Texture`)
+			WarnOnce(`FX:Part: "{Given and What.Name or Name}" isn't a MeshPart,so it can't have a Texture`)
 		end
-		local Name=Name
 		if Data.Stretch and Reference==BallTemplate then
 			Name,Reference="_Streak",StreakTemplate
 		end
 		local Object=SimplePooler:Get(Texture and (AsDecal and `{Name}/Decal` or `{Name}/{Texture}`) or Name,Reference,GetFolder(Data))
 		local Part=Object.Part
+		Object.Given=Given
 		local Waited=false
 		if Texture and AsDecal then
 			Waited=Internal.LoadDecal(Book or Texture)
@@ -2223,7 +2416,7 @@ FX.Part=function(self,Name,At,Data)
 				tinsert(Effect.Tracks,{Object.Flat or Part,"Transparency",Transparency})
 			end
 			AddProperties(Effect,Object,Part,Reference,Data,Index)
-			if Data.Light or Data.EndLight then
+			if (Data.Light or Data.EndLight) and Internal.Quality(Data)>0.4 then
 				local Light=Object.Light
 				if not Light then
 					Light=new("PointLight")
@@ -2235,6 +2428,32 @@ FX.Part=function(self,Name,At,Data)
 				AddTrack(Effect,Light,"Brightness","Light",WithEnd(Data,"Light",nil,0),ToNumber,EaseOf(Data,"Light"),Index)
 				AddTrack(Effect,Light,"Color","Color",IsLive(Color) and Color.Value or WithEnd(Data,"Color",OwnColor,OwnColor),ToColor,EaseOf(Data,"Color"),Index)
 				Effect.Light=Light
+			end
+			if Data.Highlight or Data.EndHighlight or Data.Outline or Data.EndOutline then
+				local Highlight=Object.Highlight
+				if not Highlight then
+					Highlight=new("Highlight")
+					Highlight.Enabled,Highlight.Adornee=false,Part
+					Object.Highlight=Highlight
+				end
+				Highlight.Parent=Part
+				Highlight.DepthMode=Data.HighlightOnTop and enum.HighlightDepthMode.AlwaysOnTop or enum.HighlightDepthMode.Occluded
+				local Own=IsLive(Color) and Color.Value or WithEnd(Data,"Color",OwnColor,OwnColor)
+				local Set=function(Property,Name,Clear)
+					local Value,End=Data[Name],Data["End"..Name]
+					if Value==true or Value==nil then
+						Value=Own
+					end
+					if End~=nil then
+						Value={type(Value)=="table" and OwnColor or Value,End}
+					end
+					local Hidden=Data[Name]==false or Data[Name]==nil and End==nil and (Name=="Highlight" or not Data.Highlight)
+					AddTrack(Effect,Highlight,Property.."Color",Name,Hidden and WHITE_COLOR3 or Value,ToColor,EaseOf(Data,Name),Index)
+					AddTrack(Effect,Highlight,Property.."Transparency",Name.."Transparency",Hidden and 1 or WithEnd(Data,Name.."Transparency",{Clear,1},Clear),ToNumber,EaseOf(Data,Name.."Transparency"),Index)
+				end
+				Set("Fill","Highlight",0.5)
+				Set("Outline","Outline",0)
+				Effect.Highlight=Highlight
 			end
 			ReadMotion(Effect,Object,Place,Data,Index)
 			if Effect.Stretch then
@@ -2258,14 +2477,14 @@ FX.Part=function(self,Name,At,Data)
 				Trail.Color=cs(Data.TrailColor and ToColor(Data.TrailColor) or IsLive(Color) and Color.Value or ColorTarget.Color)
 				Effect.Trail=Trail
 			end
-			local Ghosts=Amount(Data.Ghosts,5)
+			local Ghosts=Internal.Less(Amount(Data.Ghosts,5),Data,1)
 			if Ghosts>0 then
 				AddExtra(Effect,Effect.Time/(Ghosts+1),function(_,World)
 					local Image=Image and Object.Texture
-					FX:Part(Name,World,Over({
+					Internal.Play(Given and What or Name,World,Over({
 						Size=Part.Size,Color=(Image or Part).Color,Material=Part.Material,Transparency={1-(1-(Object.Flat or Part).Transparency)*0.45,1},Ease="Linear",
 						Texture=Image and Data.Texture,TextureType=Data.TextureType,Flipbook=Data.Flipbook,Frame=Object.Frame,Glow=Image and Image.EmissiveStrength,GlowColor=Image and Image.EmissiveTint,Time=Data.GhostTime or 0.25,Folder=Data.Folder,Group=Handle
-					},Data.Ghosts,true))
+					},Data.Ghosts,true),Plain)
 				end)
 			end
 			return Effect
@@ -2326,7 +2545,7 @@ do
 			Puffs.Texture=Data.Texture and `rbxassetid://{ToTexture(Data.Texture)}` or "rbxasset://textures/particles/smoke_main.dds"
 			Puffs.Color,Puffs.Size,Puffs.Transparency=cs(Color),ns(Size*0.4,Size),ns({nsk(0,1),nsk(0.1,Clear),nsk(1,1)})
 			Puffs.Lifetime,Puffs.Speed=nr(Time*0.6,Time),nr(Speed*0.4,Speed)
-			return {Update=UpdateDust,Object=Object,Start=0,Time=Time,Count=max(floor(Data.Count or 14),1),CFrame=cf(Floor and v3(Place.X,Floor.Position.Y+0.3,Place.Z) or Place)}
+			return {Update=UpdateDust,Object=Object,Start=0,Time=Time,Count=Internal.Less(max(floor(Data.Count or 14),1),Data,3),CFrame=cf(Floor and v3(Place.X,Floor.Position.Y+0.3,Place.Z) or Place)}
 		end,1)
 	end
 end
@@ -2416,11 +2635,22 @@ do
 				if IsLive(Data.Color) then
 					Effect.Live=Data.Color
 				end
+				local Shared={}
 				for _,Each in next,Beams do
 					local Beam,Half,Core=Each[1],Each[2],Each[3]
-					local Set=function(Property,Name,Value,Convert)
+					local Set=function(Property,Name,Value,Convert,Key)
 						if Properties[Property]==nil and Ends[Property]==nil then
-							AddTrack(Effect,Beam,Property,Name,Value,Convert,EaseOf(Data,Name),Index)
+							local Known=Key and Shared[Key]
+							if Known then
+								Beam[Property]=Known[3].First
+								Known[4]=Known[4] or {}
+								tinsert(Known[4],Beam)
+								return
+							end
+							local New=AddTrack(Effect,Beam,Property,Name,Value,Convert,EaseOf(Data,Name),Index)
+							if Key then
+								Shared[Key]=New
+							end
 						end
 					end
 					AddProperties(Effect,Object,Beam,DefaultBeam,Data,Index)
@@ -2429,15 +2659,15 @@ do
 					end or ToColors)
 					Set("Transparency","Transparency",Clear,Half and function(Value)
 						return HalfOf(ToNumbers(Value),Half)
-					end or ToNumbers)
+					end or ToNumbers,`Transparency{Half or ""}`)
 					local Part=Core and (Data.CoreWidth or 0.35) or 1
 					local Wide=Part==1 and ToNumber or function(Value)
 						return ToNumber(Value)*Part
 					end
 					Set("Width0","Width",Half==1 and 0 or Width,Wide)
 					Set("Width1","Width",Half==2 and 0 or Width,Wide)
-					Set("LightEmission","Glow",WithEnd(Data,"Glow",1,1),ToNumber)
-					Set("Brightness","Brightness",Data.Brightness or 1,ToNumber)
+					Set("LightEmission","Glow",WithEnd(Data,"Glow",1,1),ToNumber,"Glow")
+					Set("Brightness","Brightness",Data.Brightness or 1,ToNumber,"Brightness")
 					Set("Segments","Segments",Half and 12 or 20,ToNumber)
 					Set("ZOffset","Core",Core and 0.1 or 0,ToNumber)
 					Set("Texture","Texture",Texture and `rbxassetid://{Texture}` or "",ToAny)
@@ -2447,7 +2677,7 @@ do
 				Effect.Curve=Curve and ReadTrack("Curve",Curve,ToNumber,EaseOf(Data,"Curve",EaseOf(Data,"Size",Slower)),Index)
 				ReadMotion(Effect,Object,Place,Data,Index)
 
-				local Ghosts,Sparks=Amount(Data.Ghosts,3),Amount(Data.Sparks,30)
+				local Ghosts,Sparks=Internal.Less(Amount(Data.Ghosts,3),Data,1),Internal.Less(Amount(Data.Sparks,30),Data,5)
 				local Tint=ReadTrack("Color",Color,ToColors,EaseOf(Data,"Color"),Index)
 				local Widths=ReadTrack("Width",Width,ToNumber,EaseOf(Data,"Width"),Index)
 				local ColorNow=function(Time)
@@ -2577,18 +2807,23 @@ do
 		local Width,Seen=max(TrackNow(self.Width,Time),0)*(0.7+0.3*Light),clamp(1-TrackNow(self.Transparency,Time),0,1)*(0.4+0.6*Light)
 		local Color,Core=TrackNow(self.Color,Time),TrackNow(self.Core,Time)
 		local Tints=self.Color.Moves or self.Core.Moves
-		local Branch=self.Glow and (New or Tints) and Core:Lerp(Color,0.55) or Core
+		local Branch=self.Branch
+		if Tints or not Branch then
+			Branch=self.Glow and Core:Lerp(Color,0.55) or Core
+			self.Branch=Branch
+		end
 		local Objects,CFrames,Lengths,At,Thick,Main,Total=self.Objects,self.CFrames,self.Lengths,self.At,self.Thick,self.Main,self.Total
 		local Glow=self.Glow
 		for i=1,Total do
 			local Object,Halo=Objects[i],Glow and i<=Main and Objects[Total+i]
 			if At[i]<=Head then
-				local Fresh,Part,Wide,Length=New or not Object.Shown,Object.Part,Width*Thick[i],Lengths[i]
+				local Part,Wide,Length,Recolor=Object.Part,Width*Thick[i],Lengths[i],Tints or not Object.Shown
+				local Fresh=New or not Object.Shown
 				if Fresh then
 					Object.Shown=true
 					Object.Motor.Transform=CFrames[i]
 				end
-				if Fresh or Tints then
+				if Recolor then
 					Part.Color=i<=Main and Core or Branch
 				end
 				Part.Size=v3(Wide,Wide,Length+Wide*0.6)
@@ -2599,7 +2834,7 @@ do
 						Halo.Shown=true
 						Halo.Motor.Transform=CFrames[i]*xInverse
 					end
-					if Fresh or Tints then
+					if Recolor then
 						Part.Color=Color
 					end
 					Part.Size=v3(Length,Wide,Wide)
@@ -2626,7 +2861,7 @@ do
 			local Tone=WithEnd(Data,"Color",Glow and c3(0.35,0.65,1) or WHITE_COLOR3,WHITE_COLOR3)
 			local Flicker=Data.Flicker==false and 0 or type(Data.Flicker)=="number" and Data.Flicker or 2
 			local Strike=Data.Strike and (type(Data.Strike)=="number" and Data.Strike or clamp(Long/500,0.04,0.12)) or 0
-			local Main=max(floor(Data.Segments or clamp(Long/2.2,6,26)),1)
+			local Main=Internal.Less(max(floor(Data.Segments or clamp(Long/2.2,6,26)),1),Data,5)
 			local Branches=Data.Branches==false and 0 or max(floor(type(Data.Branches)=="number" and Data.Branches or clamp(Long/10+0.5,1,4)),0)
 			local Twig=math.min(max(floor(Main/4),2),4)
 			local Effect={
@@ -2720,6 +2955,7 @@ do
 		local Input0=-self.AnimationSpeed*Passed-0.2+Seed*4
 		local Input20=-self.AnimationSpeed*0.005*Passed+Seed*4
 		local PrevPoint,Bezier0=P0,P0
+		local Seen,Tones=self.Seen,self.Tones
 		for i=1,Count do
 			local Object,Weight,Halo=Objects[i],Shape[i],Glow and Objects[Count+i]
 			local Part=Object.Part
@@ -2727,10 +2963,18 @@ do
 			local Bezier1=P0*Weight[1]+P1*Weight[2]+P2*Weight[3]+P3*Weight[4]
 			local input,input2=Input0+Frequency*10*Percent,Input20+Frequency*5*Percent
 			local NextPoint=Bezier1
-			if i<Count and vmagnitude(Bezier1-Bezier0)>1e-4 then
+			local Ahead=Bezier1-Bezier0
+			local Step=i<Count and vmagnitude(Ahead) or 0
+			if Step>1e-4 then
 				local noise0=NoiseBetween(5*input,1.5,input2,0,0.6283185004)+NoiseBetween(0.5*input,1.5,0.1*input2,0,5.6548665046)
 				local noise1=NoiseBetween(3.4,input2,input,MinRadius,MaxRadius)*Weight[5]
-				NextPoint=(cfl(Bezier0,Bezier1)*angles(0,0,noise0)*angles(acos(clamp(NoiseBetween(input2,input,2.7,offsetAngle,1),-1,1)),0,0)*cf(0,0,-noise1)).Position
+				local Look=Ahead/Step
+				local Right=vcross(Look,v3_010)
+				local Flat=vmagnitude(Right)
+				Right=Flat>1e-4 and Right/Flat or v3(1,0,0)
+				local Lean=clamp(NoiseBetween(input2,input,2.7,offsetAngle,1),-1,1)
+				local Out=noise1*(1-Lean*Lean)^0.5
+				NextPoint=Bezier0+Look*(noise1*Lean)+vcross(Right,Look)*(Out*cos(noise0))-Right*(Out*sin(noise0))
 			end
 			local Opacity=Steady and MaxOpacity or clamp(PulseLength/(2*FadeLength)-abs((Percent-Pulse*PulseSpeed+0.5*PulseLength)/FadeLength),MinOpacity,MaxOpacity)
 			local Thickness=Thick*NoiseBetween(2.3,input2,input,MinThick,MaxThick)*Opacity
@@ -2750,15 +2994,23 @@ do
 			if Middle then
 				local Position=PrevPoint+Way*Middle
 				Part.Size=v3(Length,Thickness,Thickness)
-				Part.Transparency=1-Opacity
+				local Dim=Seen[i]~=Opacity
+				if Dim then
+					Seen[i]=Opacity
+					Part.Transparency=1-Opacity
+				end
 				local CFrame=cfl(Position,Position+Way)*xInverse
 				Object.Motor.Transform=CFrame
 				Object.Shown=true
-				local Color=Gradient and Gradient[floor((Seed+Percent-Passed*self.ColorOffsetSpeed)%1*GRADIENT)+1]
+				local Tone=Gradient and floor((Seed+Percent-Passed*self.ColorOffsetSpeed)%1*GRADIENT)+1
+				local Color=Tone and Tone~=Tones[i] and Gradient[Tone]
+				Tones[i]=Tone
 				if Halo then
 					local Outer=Halo.Part
 					Outer.Size=v3(Length,Thickness*Glow,Thickness*Glow)
-					Outer.Transparency=1-Opacity*0.32
+					if Dim then
+						Outer.Transparency=1-Opacity*0.32
+					end
 					Halo.Motor.Transform=CFrame
 					Halo.Shown=true
 					if Color then
@@ -2768,6 +3020,7 @@ do
 					Part.Color=Color
 				end
 			else
+				Seen[i]=nil
 				Hide(Object)
 				if Halo then
 					Hide(Halo)
@@ -2791,17 +3044,22 @@ do
 					Twig={Until=Now+NextNumber(rng,0.06,0.18),Knot=mrandom(max(floor(Count*0.1),1),max(floor(Count*0.85),1)),Bends={},
 						Way=vnormalize(Direction+(Side*cos(Angle)+Up*sin(Angle))*NextNumber(rng,0.5,1.1))*(Long*NextNumber(rng,0.1,0.24)/TWIG)}
 					for k=1,TWIG do
-						Twig.Bends[k]=v3(NextNumber(rng,-1,1),NextNumber(rng,-1,1),NextNumber(rng,-1,1))*(vmagnitude(Twig.Way)*0.4)
+						Twig.Bends[k]=Twig.Way+v3(NextNumber(rng,-1,1),NextNumber(rng,-1,1),NextNumber(rng,-1,1))*(vmagnitude(Twig.Way)*0.4)
 					end
 					self.Twigs[i]=Twig
 				end
 				local Spot,Opacity=Points[Twig.Knot],Lights[Twig.Knot]
+				local Dim=Twig.Seen~=Opacity
+				Twig.Seen=Opacity
 				for k=1,TWIG do
-					local Object,Next=Objects[First+(i-1)*TWIG+k],Spot+Twig.Way+Twig.Bends[k]
+					local Object,Way=Objects[First+(i-1)*TWIG+k],Twig.Bends[k]
+					local Next=Spot+Way
 					if Opacity>0.05 then
-						local Way,Wide=Next-Spot,Thick*(0.55-0.42*(k-1)/(TWIG-1))
-						Object.Part.Size=v3(vmagnitude(Way),Wide,Wide)
-						Object.Part.Transparency=1-Opacity*0.9
+						if Dim then
+							local Wide=Thick*(0.55-0.42*(k-1)/(TWIG-1))
+							Object.Part.Size=v3(vmagnitude(Way),Wide,Wide)
+							Object.Part.Transparency=1-Opacity*0.9
+						end
 						Object.Motor.Transform=cfl(Spot+Way/2,Next)*xInverse
 						Object.Shown=true
 					else
@@ -2844,7 +3102,7 @@ do
 			else
 				Color=ToColor(Color)
 			end
-			local Count=max(floor(Data.Segments or 30),1)
+			local Count=Internal.Less(max(floor(Data.Segments or 30),1),Data,8)
 			local Block=Data.Shape=="Block"
 			local Time,PulseLength=max(ToNumber(Data.Time or 1.5),0.01),Data.PulseLength or 2
 			local Curve=Data.Curve or 0
@@ -2858,7 +3116,7 @@ do
 				Objects[i].Part.Color=i<=Count and Core or (Glow and i<=Count*2) and Tint or Core:Lerp(Tint,0.55)
 			end
 			return {
-				Update=UpdateLightning,Objects=Objects,Main=Count,Glow=Glow,Branches=Branches,Twigs={},Points={},Lights={},Sparks=Amount(Data.Sparks,16),SparkLook=Data.Sparks,NextSpark=0,SparkColor=Tint:Lerp(WHITE_COLOR3,0.5),Folder=Data.Folder,
+				Update=UpdateLightning,Objects=Objects,Main=Count,Glow=Glow,Branches=Branches,Twigs={},Points={},Lights={},Seen={},Tones={},Sparks=Amount(Data.Sparks,16),SparkLook=Data.Sparks,NextSpark=0,SparkColor=Tint:Lerp(WHITE_COLOR3,0.5),Folder=Data.Folder,
 				Shape=GetBoltShape(Count),Start=0,Round=Time,Rounds=Data.Repeat==true and huge or max(tonumber(Data.Repeat) or 1,1),
 				From=Start,To=End,Gradient=Gradient,Seed=Data.Seed or mrandom()*100,CurveSize0=Curve0,CurveSize1=Curve1,Steady=Data.Steady,
 				MinRadius=Data.MinRadius or 0,MaxRadius=Data.Bend or Data.MaxRadius or 2.4,Frequency=Data.Frequency or 1,AnimationSpeed=Data.Speed or 7,Thickness=Data.Width or (Glow and 0.45 or 1),
@@ -2893,10 +3151,14 @@ do
 		if not self.Up then
 			local Done=true
 			for i=1,Rise>0 and #Objects or 0 do
+				if Waits[i]==huge then continue end
 				local Alpha=clamp((Elapsed-Waits[i])/Rise,0,1)
 				Done=Done and Alpha>=1
 				if Alpha>0 then
 					Objects[i].Motor.Transform=Under[i]:Lerp(CFrames[i],Rising(Alpha))
+					if Alpha>=1 then
+						Waits[i]=huge
+					end
 				end
 			end
 			self.Up=Done
@@ -3142,9 +3404,9 @@ do
 		end)
 	end
 	FX.Keyframe=function(self,Name,At,Keys,Data)
-		if typeof(Name)=="Instance" then
+		if typeof(Name)=="Instance" and type(At)=="table" then
 			return Existing(Name,At,Keys)
-		elseif type(Name)~="string" then
+		elseif type(Name)~="string" and not Internal.IsMesh(Name,At) then
 			Name,At,Keys,Data="Ball",Name,At,Keys
 		end
 		local Kind=Name=="Slash" and "Slash" or "Part"
@@ -3170,6 +3432,44 @@ do
 		end
 		return FX:Part(Name,At,New)
 	end
+end
+
+FX.Afterimage=function(self,Who,Data)
+	if typeof(Who)~="Instance" then
+		Who,Data=game:GetService("Players").LocalPlayer.Character,Who
+	elseif IsA(Who,"Player") then
+		Who=Who.Character
+	end
+	if not Who then
+		return error("FX:Afterimage: there's no character right now",2)
+	end
+	local New=tclone(Clean(Data))
+	local Skin,Accessories=New.Skin,New.Accessories~=false
+	New.Skin,New.Accessories=nil,nil
+	for Name,Value in next,{Time=0.4,Ease="Linear",Color=not Skin and "#7ab8ff" or nil,Material=not Skin and "Neon" or nil} do
+		if New[Name]==nil then
+			New[Name]=Value
+		end
+	end
+	if New.Transparency==nil and New.EndTransparency==nil then
+		New.Transparency={0.5,1}
+	end
+	local Main
+	local Parts=GetDescendants(Who)
+	tinsert(Parts,Who)
+	for _,Part in next,Parts do
+		if IsA(Part,"BasePart") and Part.Transparency<1 and (Accessories or not Part:FindFirstAncestorWhichIsA("Accoutrement")) then
+			local Handle=Internal.Play(Part,function()
+				return Part.CFrame
+			end,New,not Skin)
+			if not Main then
+				Main=Handle
+				New=tclone(New)
+				New.Group,New.Done=Main,nil
+			end
+		end
+	end
+	return Main or error("FX:Afterimage: there's nothing to copy in it",2)
 end
 
 FX.Value=function(self,Start)
@@ -3304,8 +3604,13 @@ end
 
 local ClearAll=function(Remove)
 	for i=#Queue,1,-1 do
-		LetGo(Queue[i][2])
-		Queue[i]=nil
+		local Item=Queue[i]
+		if Item then
+			Internal.Unqueue(i)
+			for _=Item[5],Item[6] do
+				LetGo(Item[2])
+			end
+		end
 	end
 	for i=#Actives,1,-1 do
 		local Effect=Actives[i]
@@ -3357,6 +3662,7 @@ end
 --// I do the thing
 MainMaid:GiveTask(Connect(PreSimulation,function()
 	local Now=osclock()
+	Internal.Watch(Now)
 	for i=#Bindings,1,-1 do
 		local Binding=Bindings[i]
 		if Binding then
@@ -3364,13 +3670,7 @@ MainMaid:GiveTask(Connect(PreSimulation,function()
 		end
 	end
 	for i=#Queue,1,-1 do
-		local Item=Queue[i]
-		if Item and (Now>=Item[1] or Item[2].Stopped) then
-			local Last=#Queue
-			Queue[i]=Queue[Last]
-			Queue[Last]=nil
-			spawn(Begin,Item[2],Item[3],Item[4],Item[5])
-		end
+		Internal.StepQueue(i,Now)
 	end
 	for i=#Actives,1,-1 do
 		local Effect=Actives[i]
@@ -3427,7 +3727,7 @@ do
 		return type(At)=="table" and Data==nil
 	end
 	local Named=function(Name,At,Data)
-		if type(Name)=="string" then
+		if type(Name)=="string" or Internal.IsMesh(Name,At) or typeof(Name)=="Instance" and Data==nil and type(At)=="table" and (At.CFrame or At.LockedToPart or At.At) then
 			return Name,At,Data
 		end
 		return "Ball",Name,At
@@ -3492,7 +3792,9 @@ do
 			if not Big then
 				Big=max(Largest(Data.Size),Largest(Data.EndSize))
 				if Big==0 then
-					local Found,Reference=pcall(FindReference,Name)
+					local Found,Reference=pcall(function()
+						return type(Name)=="string" and FindReference(Name) or Internal.FromInstance(Name).Template
+					end)
 					Big=(Found and Largest(Reference.Size) or 4)*max(Largest(Data.Scale),1)
 				end
 				Big=clamp(Big*0.3,1,20)
