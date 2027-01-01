@@ -45,7 +45,7 @@ local FindFirstChildOfClass=game.FindFirstChildOfClass
 local Destroy=game.Destroy
 local Clone=game.Clone
 local GetChildren=game.GetChildren
-local GetDescendants=game.GetDescendants
+local QueryDescendants=game.QueryDescendants
 
 local Workspace=cloneref(FindFirstChildOfClass(game,"Workspace"))
 local RunService=cloneref(FindFirstChildOfClass(game,"RunService"))
@@ -1039,10 +1039,8 @@ local SimplePooler={}
 local PoolObjects={}
 
 local IsLoose=function(Part)
-	for _,Child in next,GetDescendants(Part) do
-		if not (IsA(Child,"SurfaceAppearance") or IsA(Child,"DataModelMesh") or IsA(Child,"Attachment")) then
-			return true
-		end
+	for _,Child in next,QueryDescendants(Part,":not(SurfaceAppearance,DataModelMesh,Attachment)") do
+		return true
 	end
 	return false
 end
@@ -1617,10 +1615,8 @@ local FindReference=function(Name)
 			if IsA(Thing,"BasePart") then
 				tinsert(Names,Each)
 			else
-				for _,Child2 in next,GetChildren(Thing) do
-					if IsA(Child2,"BasePart") then
-						tinsert(Names,`{Each}/{Child2.Name}`)
-					end
+				for _,Child2 in next,QueryDescendants(Thing,">BasePart") do
+					tinsert(Names,`{Each}/{Child2.Name}`)
 				end
 			end
 		end
@@ -1668,7 +1664,7 @@ Internal.FromInstance=function(What,Plain)
 	Part.Archivable=true
 	local Template=Clone(Part)
 	Part.Archivable=Could
-	for _,Child in next,GetDescendants(Template) do
+	for _,Child in next,QueryDescendants(Template,"JointInstance,WeldConstraint,NoCollisionConstraint,Constraint,BodyMover,LuaSourceContainer,BasePart,TouchTransmitter,DataModelMesh") do
 		if IsA(Child,"JointInstance") or IsA(Child,"WeldConstraint") or IsA(Child,"NoCollisionConstraint") or IsA(Child,"Constraint") or IsA(Child,"BodyMover") or IsA(Child,"LuaSourceContainer") or IsA(Child,"BasePart") or IsA(Child,"TouchTransmitter") then
 			Destroy(Child)
 		elseif Plain then
@@ -1770,7 +1766,7 @@ do
 			for i=0,Book.Count-1 do
 				local Image=CreateEditableImage(AssetService,{Size=Cell}) or error("no memory left for it",0)
 				Images[i+1],EditableImages[`{Key}/{i}`]=Image,Image
-				Image:WritePixelsBuffer(Vector2.new(0,0),Cell,Sheet:ReadPixelsBuffer(Vector2.new(i%Book.Columns*Cell.X,i//Book.Columns*Cell.Y),Cell))
+				Image:WritePixelsBuffer(Vector2.new(),Cell,Sheet:ReadPixelsBuffer(Vector2.new(i%Book.Columns*Cell.X,i//Book.Columns*Cell.Y),Cell))
 			end
 			Sheet:Destroy()
 		end)
@@ -3455,10 +3451,10 @@ FX.Afterimage=function(self,Who,Data)
 		New.Transparency={0.5,1}
 	end
 	local Main
-	local Parts=GetDescendants(Who)
+	local Parts=QueryDescendants(Who,"BasePart[Transparency<1]")
 	tinsert(Parts,Who)
 	for _,Part in next,Parts do
-		if IsA(Part,"BasePart") and Part.Transparency<1 and (Accessories or not Part:FindFirstAncestorWhichIsA("Accoutrement")) then
+		if Accessories or not Part:FindFirstAncestorWhichIsA("Accoutrement") then
 			local Handle=Internal.Play(Part,function()
 				return Part.CFrame
 			end,New,not Skin)
