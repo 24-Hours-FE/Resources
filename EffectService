@@ -8,7 +8,8 @@ local Settings={
 	Folder=nil,
 	Active=true,
 	Limit=500,
-	PoolLimit=400
+	PoolLimit=400,
+	TextureType="Surface"
 }
 
 local cloneref=cloneref or function(...) return ... end
@@ -865,7 +866,7 @@ local QuadraticBezier=function(a,b,c,t)
 end
 
 --[==[
-	BoatTween. One Heartbeat runs all of them
+	BoatTween
 ]==]
 local Boat={}
 do
@@ -1041,7 +1042,8 @@ local Place=function(Object,Container)
 end
 local Show=function(Object,Transparency)
 	Object.Shown=true
-	Object.Part.Transparency=Transparency
+	local Seen=Object.Flat or Object.Part
+	Seen.Transparency=Transparency
 	if Object.Loose then
 		Object.Part.Parent=Object.Container
 	end
@@ -1086,6 +1088,9 @@ SimplePooler.Send=function(self,Object)
 		Part.Parent=nil
 	else
 		Part.Transparency=1
+	end
+	if Object.Flat then
+		Object.Flat.Transparency=1
 	end
 	if Object.Solid then
 		Object.Solid=false
@@ -1241,7 +1246,7 @@ local ReadTrack=function(Name,Value,Convert,Ease,Index,Legacy)
 	local Count=#Value
 	local Keyed=type(Value[1])=="table"
 	if Count<2 then
-		Value=Convert(Keyed and Value[1][2] or Value[1])
+		Value=Convert(if Keyed then Value[1][2] else Value[1])
 		Reading=nil
 		return {First=Value}
 	end
@@ -1250,12 +1255,12 @@ local ReadTrack=function(Name,Value,Convert,Ease,Index,Legacy)
 		tsort(Value,ByFirst)
 	end
 	local Times,Lerpers,Eases,Moves={},{},{},false
-	local First=Convert(Keyed and Value[1][2] or Value[1])
+	local First=Convert(if Keyed then Value[1][2] else Value[1])
 	local Before=First
 	Times[1]=Keyed and Value[1][1] or 0
 	for i=2,Count do
 		local Key=Value[i]
-		local Now=Convert(Keyed and Key[2] or Key)
+		local Now=Convert(if Keyed then Key[2] else Key)
 		Times[i]=Keyed and Key[1] or (i-1)/(Count-1)
 		Lerpers[i-1]=(Legacy and typeof(Now)=="Color3" and TypeLerpers.LegacyColor3 or GetLerper)(Before,Now)
 		Eases[i-1]=Keyed and Key[3] and ReadEase(Key[4] and {Key[3],Key[4]} or Key[3]) or false
@@ -1370,12 +1375,13 @@ do
 	local Common="Time Color EndColor Transparency EndTransparency Ease Delay Count Every Folder Done Group "
 	local Motion="Follow To Reverse Repeat Offset Turn Scatter Spin Move Velocity Spread Gravity Acceleration Drag Look Wobble WobbleSpeed Pivot Size EndSize Texture Glow EndGlow Properties EndProperties "
 	Options={
-		Part=Common..Motion.."Scale Material Reflectance GlowColor EndGlowColor Light EndLight LightRange LegacyLerp Flipbook FlipbookFPS Frame Ghosts GhostTime Trail TrailWidth TrailColor Stretch Bounce Times",
+		Part=Common..Motion.."Scale Material Reflectance GlowColor EndGlowColor Light EndLight LightRange LegacyLerp TextureType Flipbook FlipbookFPS Frame Ghosts GhostTime Trail TrailWidth TrailColor Stretch Bounce Times",
 		Slash=Common..Motion.."Width EndWidth Curve EndCurve Brightness Core CoreWidth Taper Ghosts GhostTime Sparks Dust",
 		Bolt=Common.."Segments Width EndWidth Bend Core Glow Branches Flicker Strike Impact",
 		Lightning=Common.."Core Glow Branches Sparks Segments Width Bend Curve Speed Steady Repeat Shape Seed MinRadius MaxRadius Frequency MinThickness MaxThickness MinTransparency MaxTransparency PulseLength FadeLength ContractFrom ColorSpeed",
 		Rocks=Common.."Radius Rings Size Style Solid Ignore Direction Params Radii Rise Wave Sink Dust Chunks",
-		Dust=Common.."Radius Size Speed Texture"
+		Dust=Common.."Radius Size Speed Texture",
+		Keyframe="Time Ease Delay Count Every Done Group Repeat Reverse"
 	}
 	for Kind,Names in next,Options do
 		local Set={}
@@ -1665,7 +1671,92 @@ do
 		Frames[1].Parent=meshpart
 		return Frames[1],Frames
 	end
+
+	local Flat={
+		__index=function(self,Name) return rawget(self,"Values")[Name] end,
+		__newindex=function(self,Name,Value)
+			local Values,Decal=self.Values,self.Decal
+			Values[Name]=Value
+			if Name=="Transparency" then
+				Decal.Transparency=Value
+				return
+			end
+			local Color,Tint,Glow=Values.Color,Values.EmissiveTint,Values.EmissiveStrength*0.1
+			Decal.Color3=c3(Color.R*(1+Glow*Tint.R),Color.G*(1+Glow*Tint.G),Color.B*(1+Glow*Tint.B))
+		end
+	}
+	local DecalsLoaded={}
+	Internal.LoadDecal=function(What)
+		local Ids=type(What)=="table" and (What.Ids or {What.Id}) or {What}
+		local Missing,Waited={},false
+		for _,Id in next,Ids do
+			if DecalsLoaded[Id]==nil then
+				DecalsLoaded[Id]=false
+				tinsert(Missing,`rbxassetid://{Id}`)
+			end
+		end
+		if #Missing>0 then
+			pcall(function() game:GetService("ContentProvider"):PreloadAsync(Missing) end)
+			for _,Id in next,Ids do
+				DecalsLoaded[Id]=true
+			end
+			return true
+		end
+		for _,Id in next,Ids do
+			while not DecalsLoaded[Id] do
+				Waited=true
+				task.wait()
+			end
+		end
+		return Waited
+	end
+	Internal.ApplyDecal=function(Object,What)
+		local Picture=Object.Flat
+		if not Picture then
+			local Decal=new("Decal")
+			Decal.Transparency=1
+			Decal.Parent=Object.Part
+			Picture=setmetatable({Decal=Decal,Values={Color=WHITE_COLOR3,EmissiveTint=WHITE_COLOR3,EmissiveStrength=0,Transparency=1}},Flat)
+			Object.Flat,Object.Texture=Picture,Picture
+		end
+		local Key=type(What)=="table" and What.Key or What
+		if Object.Picture==Key then
+			return
+		end
+		local Decal=Picture.Decal
+		Object.Picture,Object.Frames,Object.Frame=Key,nil,nil
+		Decal.UVOffset,Decal.UVScale=Vector2.zero,Vector2.one
+		if type(What)~="table" then
+			Decal.ColorMapContent=contentfa(What)
+			return
+		end
+		local Frames={}
+		if What.Ids then
+			for i,Id in next,What.Ids do
+				Frames[i]=contentfa(Id)
+			end
+		else
+			Decal.ColorMapContent=contentfa(What.Id)
+			Decal.UVScale=Vector2.new(1/What.Columns,1/What.Rows)
+			for i=0,What.Count-1 do
+				Frames[i+1]=Vector2.new(i%What.Columns/What.Columns,i//What.Columns/What.Rows)
+			end
+		end
+		Object.Frames=Frames
+	end
 	ShowFrame=function(Object,Index,Effect)
+		if Object.Flat then
+			if Object.Frame~=Index then
+				local Frame=Object.Frames[Index]
+				Object.Frame=Index
+				if typeof(Frame)=="Vector2" then
+					Object.Flat.Decal.UVOffset=Frame
+				else
+					Object.Flat.Decal.ColorMapContent=Frame
+				end
+			end
+			return
+		end
 		local Old,New=Object.Texture,Object.Frames[Index]
 		if Old==New then
 			return
@@ -2058,6 +2149,7 @@ FX.Part=function(self,Name,At,Data)
 	Data=Clean(Data)
 	local Book=ReadFlipbook(Data.Texture,Data.Flipbook)
 	local Wanted=Book and Book.Key or ToTexture(Data.Texture)
+	local AsDecal=Wanted and slower(tostring(Data.TextureType or Settings.TextureType))=="decal"
 	return Run("Part",Data,function(Index,Handle)
 		local Place,Reference=FindPlace(Option(At,Index)),FindReference(Name)
 		local Texture=Wanted
@@ -2069,10 +2161,17 @@ FX.Part=function(self,Name,At,Data)
 		if Data.Stretch and Reference==BallTemplate then
 			Name,Reference="_Streak",StreakTemplate
 		end
-		local Object=SimplePooler:Get(Texture and `{Name}/{Texture}` or Name,Reference,GetFolder(Data))
+		local Object=SimplePooler:Get(Texture and (AsDecal and `{Name}/Decal` or `{Name}/{Texture}`) or Name,Reference,GetFolder(Data))
 		local Part=Object.Part
-		if Texture and not Object.Texture then
+		local Waited=false
+		if Texture and AsDecal then
+			Waited=Internal.LoadDecal(Book or Texture)
+			Internal.ApplyDecal(Object,Book or Texture)
+		elseif Texture and not Object.Texture then
 			Object.Texture,Object.Frames=ApplyTexture(Part,Book or Texture)
+			Waited=true
+		end
+		if Waited then
 			if not CanSpawn() then
 				Destroy(Part)
 				return
@@ -2121,7 +2220,7 @@ FX.Part=function(self,Name,At,Data)
 			local Transparency=ReadTrack("Transparency",WithEnd(Data,"Transparency",{0,1},0),ToNumber,EaseOf(Data,"Transparency"),Index)
 			Effect.Transparency=Transparency.First
 			if Transparency.Moves then
-				tinsert(Effect.Tracks,{Part,"Transparency",Transparency})
+				tinsert(Effect.Tracks,{Object.Flat or Part,"Transparency",Transparency})
 			end
 			AddProperties(Effect,Object,Part,Reference,Data,Index)
 			if Data.Light or Data.EndLight then
@@ -2164,8 +2263,8 @@ FX.Part=function(self,Name,At,Data)
 				AddExtra(Effect,Effect.Time/(Ghosts+1),function(_,World)
 					local Image=Image and Object.Texture
 					FX:Part(Name,World,Over({
-						Size=Part.Size,Color=(Image or Part).Color,Material=Part.Material,Transparency={1-(1-Part.Transparency)*0.45,1},Ease="Linear",
-						Texture=Image and Data.Texture,Flipbook=Data.Flipbook,Frame=Object.Frame,Glow=Image and Image.EmissiveStrength,GlowColor=Image and Image.EmissiveTint,Time=Data.GhostTime or 0.25,Folder=Data.Folder,Group=Handle
+						Size=Part.Size,Color=(Image or Part).Color,Material=Part.Material,Transparency={1-(1-(Object.Flat or Part).Transparency)*0.45,1},Ease="Linear",
+						Texture=Image and Data.Texture,TextureType=Data.TextureType,Flipbook=Data.Flipbook,Frame=Object.Frame,Glow=Image and Image.EmissiveStrength,GlowColor=Image and Image.EmissiveTint,Time=Data.GhostTime or 0.25,Folder=Data.Folder,Group=Handle
 					},Data.Ghosts,true))
 				end)
 			end
@@ -2932,6 +3031,147 @@ FX.Tween=function(self,Object,Goal,Data,Ease)
 	return Tween
 end
 
+--[==[
+	Keyframe
+]==]
+do
+	local Moving={
+		Part={Size=true,Scale=true,Color=true,Transparency=true,Glow=true,GlowColor=true,Light=true,Move=true},
+		Slash={Size=true,Width=true,Curve=true,Color=true,Core=true,Transparency=true,Glow=true,Brightness=true,Move=true}
+	}
+	local Converters={number=ToNumber,Color3=ToColor,Vector3=ToSize,CFrame=ToCFrame,NumberSequence=ToNumbers,ColorSequence=ToColors}
+	local NotProperties={Time=true,Ease=true,CFrame=true,Move=true,Position=true,Rotation=true}
+	local Degrees=function(Value)
+		Value=typeof(Value)=="Vector3" and Value or v3_010*ToNumber(Value)
+		return angles(math.rad(Value.X),math.rad(Value.Y),math.rad(Value.Z))
+	end
+	local Sort=function(Keys,Ease,Whole)
+		if type(Keys)~="table" or #Keys==0 then
+			error("FX:Keyframe needs a list of keys: {{0,Size=1},{1,Size=5}}",3)
+		end
+		local Order={}
+		for i,Key in next,Keys do
+			local Time=type(Key)=="table" and (Key[1] or Key.Time)
+			if type(Time)~="number" then
+				error(`FX:Keyframe: key {i} has no time, it goes first: \{0.5,Size=5}`,3)
+			end
+			Order[i]={Time,Key}
+		end
+		tsort(Order,ByFirst)
+		local Last=Order[#Order][1]
+		local Lists={}
+		local Add=function(Name,Time,Value,Own)
+			Lists[Name]=Lists[Name] or {}
+			tinsert(Lists[Name],{Last>0 and Time/Last or 0,Value,Own})
+		end
+		local Position,Rotation=v3_0,cf_0
+		for _,Each in next,Order do
+			local Time,Key=Each[1],Each[2]
+			local Own=Key.Ease or type(Ease)~="table" and Ease or type(Ease)=="table" and Ease[1] and Ease or nil
+			Own=Own and ReadEase(Own)
+			for Name,Value in next,Key do
+				if type(Name)=="string" and not NotProperties[Name] then
+					Add(Name,Time,Value,Own or type(Ease)=="table" and ReadEase(Ease[Name]))
+				end
+			end
+			if Whole then
+				if Key.CFrame then Add("CFrame",Time,Key.CFrame,Own) end
+				if Key.Position then Add("Position",Time,Key.Position,Own) end
+				if Key.Rotation then Add("Rotation",Time,Key.Rotation,Own) end
+				continue
+			end
+			local CFrame=Key.CFrame or Key.Move
+			if CFrame then
+				CFrame=ToCFrame(CFrame)
+				Position,Rotation=CFrame.Position,CFrame.Rotation
+			end
+			if Key.Position then Position=ToVector(Key.Position) end
+			if Key.Rotation then Rotation=Degrees(Key.Rotation) end
+			if CFrame or Key.Position or Key.Rotation then
+				Add("Move",Time,Rotation+Position,Own)
+			end
+		end
+		return Lists,Last
+	end
+
+	local UpdateKeys=function(self,Now)
+		if not self.Ready then
+			self.Ready,self.Start=true,Now
+		end
+		local Passed,Round=Now-self.Start,self.Round
+		if self.Handle.Finishing and not self.Last then
+			self.Last=true
+			self.Rounds=math.min(self.Rounds,floor(Passed/Round)+1)
+		end
+		local Ended=Passed>=Round*self.Rounds
+		local Time
+		if Ended then
+			Time=self.Back and 0 or 1
+		else
+			Time=Passed%Round/self.Time
+			if Time>1 then
+				Time=max(2-Time,0)
+			end
+		end
+		local Target=self.Target
+		for _,Each in next,self.Tracks do
+			Target[Each[1]]=ValueAt(Each[2],Time)
+		end
+		return Ended
+	end
+	local Existing=function(Object,Keys,Data)
+		Data=Clean(Data)
+		local Lists,Last=Sort(Keys,Data.Ease,true)
+		return Run("Keyframe",Data,function(Index)
+			local Tracks={}
+			for Name,List in next,Lists do
+				local Now=Object[Name]
+				if List[1][1]>0 then
+					List=tclone(List)
+					tinsert(List,1,{0,Now})
+				elseif #List==1 then
+					List={List[1],{1,List[1][2]}}
+				end
+				tinsert(Tracks,{Name,ReadTrack(Name,List,Converters[typeof(Now)] or ToAny,nil,Index)})
+			end
+			local Time=max(ToNumber(Data.Time or Last),0.001)
+			return {
+				Update=UpdateKeys,Objects={},Target=Object,Tracks=Tracks,Start=0,Time=Time,Round=Data.Reverse and Time*2 or Time,Back=Data.Reverse,
+				Rounds=Data.Repeat==true and huge or max(tonumber(Data.Repeat) or 1,1)
+			}
+		end)
+	end
+	FX.Keyframe=function(self,Name,At,Keys,Data)
+		if typeof(Name)=="Instance" then
+			return Existing(Name,At,Keys)
+		elseif type(Name)~="string" then
+			Name,At,Keys,Data="Ball",Name,At,Keys
+		end
+		local Kind=Name=="Slash" and "Slash" or "Part"
+		local New=tclone(Clean(Data))
+		local Lists,Last=Sort(Keys,New.Ease)
+		New.Time=New.Time or Last
+		for Option,List in next,Lists do
+			Option=Aliases[Option] or Option
+			if Moving[Kind][Option] then
+				New[Option],New["End"..Option]=List,nil
+			elseif Options[Kind][Option] and Option~="Reflectance" then
+				WarnOnce(`FX:Keyframe: "{Option}" can't have keys, it goes in the last table`)
+			else
+				New.Properties=New.Properties==(Data and Data.Properties) and tclone(New.Properties or {}) or New.Properties
+				New.Properties[Option]=List
+			end
+		end
+		if New.Transparency==nil then
+			New.Transparency=0
+		end
+		if Kind=="Slash" then
+			return FX:Slash(At,New)
+		end
+		return FX:Part(Name,At,New)
+	end
+end
+
 FX.Value=function(self,Start)
 	local Class=({string="StringValue",boolean="BoolValue",BrickColor="BrickColorValue",CFrame="CFrameValue",Color3="Color3Value",number="NumberValue",Vector3="Vector3Value",Font="FontValue"})[typeof(Start)] or "ObjectValue"
 	local Value=CreateValue(Class)
@@ -2939,6 +3179,7 @@ FX.Value=function(self,Start)
 	return Value
 end
 
+FX.TextureTypes={"Surface","Decal"}
 FX.Set=function(self,New)
 	for Name,Value in next,New do
 		Settings[Name]=Value
@@ -2960,7 +3201,7 @@ end
 FX.Preload=function(self,...)
 	for _,Id in next,{...} do
 		local Book=type(Id)=="table" and ReadFlipbook(Id[1],{Id[2],Id[3],Id[4]})
-		spawn(Book and LoadFrames or LoadImage,Book or ToTexture(Id))
+		spawn(slower(tostring(Settings.TextureType))=="decal" and Internal.LoadDecal or Book and LoadFrames or LoadImage,Book or ToTexture(Id))
 	end
 end
 
