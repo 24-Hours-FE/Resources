@@ -1038,6 +1038,12 @@ end
 local SimplePooler={}
 local PoolObjects={}
 
+Internal.Released=new("Folder")
+Internal.Released.Name=Internal.NewId("Folder")
+Internal.Release=function(Object)
+	Object.Part.Parent=Internal.Released
+end
+
 local IsLoose=function(Part)
 	for _,Child in next,QueryDescendants(Part,":not(SurfaceAppearance,DataModelMesh,Attachment)") do
 		return true
@@ -1063,6 +1069,7 @@ SimplePooler.Get=function(self,Name,Template,Container)
 	local Pool=PoolObjects[Name]
 	local Object=Pool and tremove(Pool)
 	while Object do
+		Object.Resting=nil
 		if pcall(Place,Object,Container) then
 			return Object
 		end
@@ -1099,11 +1106,7 @@ SimplePooler.Send=function(self,Object)
 		return
 	end
 	Object.Shown=false
-	if Object.Loose then
-		Part.Parent=nil
-	else
-		Part.Transparency=1
-	end
+	Part.Transparency=1
 	if Object.Flat then
 		Object.Flat.Transparency=1
 	end
@@ -1120,6 +1123,7 @@ SimplePooler.Send=function(self,Object)
 			Beam.Enabled=false
 		end
 	end
+	local Fades=Object.Trail and Object.Trail.Enabled and not Object.Loose
 	if Object.Trail then
 		Object.Trail.Enabled=false
 	end
@@ -1130,6 +1134,18 @@ SimplePooler.Send=function(self,Object)
 		Object.Highlight.Enabled=false
 		Object.Highlight.Parent=nil
 	end
+	if Fades then
+		local Resting={}
+		Object.Resting=Resting
+		task.delay(Object.Trail.Lifetime,function()
+			if Object.Resting==Resting and Internal.Released then
+				Object.Resting=nil
+				pcall(Internal.Release,Object)
+			end
+		end)
+	else
+		Internal.Release(Object)
+	end
 	Pool[#Pool+1]=Object
 end
 SimplePooler.DestroyAll=function(self)
@@ -1139,6 +1155,8 @@ SimplePooler.DestroyAll=function(self)
 		end
 	end
 	tclear(PoolObjects)
+	Destroy(Internal.Released)
+	Internal.Released=nil
 end
 
 --[==[
@@ -1675,8 +1693,15 @@ Internal.FromInstance=function(What,Plain)
 			end
 		end
 	end
-	if Plain and IsA(Template,"MeshPart") then
-		Template.TextureID=""
+	if Plain then
+		for _,Child in next,GetChildren(Template) do
+			if not IsA(Child,"DataModelMesh") then
+				Destroy(Child)
+			end
+		end
+		if IsA(Template,"MeshPart") then
+			Template.TextureID=""
+		end
 	end
 	Internal.Meshes=(Internal.Meshes or 0)+1
 	Found={Source=Part,From=From,Template=Template,Look=Look,Name=`#{Internal.Meshes}`}
@@ -3452,7 +3477,9 @@ FX.Afterimage=function(self,Who,Data)
 	end
 	local Main
 	local Parts=QueryDescendants(Who,"BasePart[Transparency<1]")
-	tinsert(Parts,Who)
+	if IsA(Who,"BasePart") and Who.Transparency<1 then
+		tinsert(Parts,Who)
+	end
 	for _,Part in next,Parts do
 		if Accessories or not Part:FindFirstAncestorWhichIsA("Accoutrement") then
 			local Handle=Internal.Play(Part,function()
